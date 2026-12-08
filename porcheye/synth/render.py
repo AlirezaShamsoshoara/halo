@@ -4,7 +4,8 @@
 
 Phases: base scenes (Qwen-Image, GPU), state edits per scene (Qwen-Image-Edit, GPU), a check of every
 rendered state by a vision model on OpenRouter (CPU), then frame composition (CPU). Every phase skips
-work whose output is already on the volume, so a rerun resumes.
+work whose output is already on the volume, so a rerun resumes. The pipeline runs in a Modal container too: the
+machine that runs `modal run` only submits it and prints the counts.
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ from pathlib import Path
 
 import modal
 
+from porcheye.dataset import write_splits
+from porcheye.schema import Clip
 from porcheye.synth.scenarios import ClipPlan, edit_plan, make_plans
 
 T2I_MODEL = "Qwen/Qwen-Image"
@@ -219,16 +222,6 @@ def compose_scene(job: dict) -> list[dict]:
     return clips
 
 
-@app.function(image=cpu_image, volumes={"/data": volume}, timeout=600)
-def write_index(dataset: str, clips: list[dict]) -> dict[str, int]:
-    from porcheye.dataset import write_splits  # noqa: PLC0415
-    from porcheye.schema import Clip  # noqa: PLC0415
-
-    counts = write_splits((Clip.from_json(clip) for clip in clips), DATA / "datasets" / dataset)
-    volume.commit()
-    return counts
-
-
 def _plan_job(plan: ClipPlan) -> dict:
     return {
         "id": plan.id,
@@ -244,17 +237,11 @@ def _plan_job(plan: ClipPlan) -> dict:
     }
 
 
-@app.local_entrypoint()
-def main(
-    scenes: int = 4,
-    clips_per_scene: int = 5,
-    seed: int = 0,
-    run: str = "dev",
-    steps: int = 30,
-    judge_model: str = "google/gemini-2.5-flash",
-    verify: bool = True,
-    dataset: str = "",
-) -> None:
+@app.function(image=cpu_image, volumes={"/data": volume}, timeout=24 * 3600)
+def render_dataset(
+    scenes: int, clips_per_scene: int, seed: int, run: str, steps: int, judge_model: str, verify: bool, dataset: str
+) -> dict:
+    """Plan, render, check and compose a synthetic dataset on Modal; returns counts only."""
     plans = make_plans(scenes, clips_per_scene, seed)
     by_scene: dict[str, list[ClipPlan]] = {}
     for plan in plans:
@@ -304,9 +291,7 @@ def main(
         ]
         for sid, verdicts in zip(sorted(by_scene), verify_scene.map(verify_jobs), strict=True):
             rejected[sid] = [key for key, verdict in verdicts.items() if not verdict["ok"]]
-    if any("base" in keys for keys in rejected.values()):
-        failed = [sid for sid, keys in rejected.items() if "base" in keys]
-        sys.stdout.write(f"scenes whose empty base failed the check, all their clips dropped: {failed}\n")
+    failed_bases = [sid for sid, keys in rejected.items() if "base" in keys]
 
     name = dataset or f"synth-{run}"
     compose_jobs = [
@@ -321,18 +306,28 @@ def main(
         for sid, scene_plans in sorted(by_scene.items())
     ]
     clips = [clip for batch in compose_scene.map(compose_jobs) for clip in batch]
-    counts = write_index.remote(name, clips)
-    dropped = len(plans) - len(clips)
-    sys.stdout.write(
-        json.dumps(
-            {
-                "dataset": f"/data/datasets/{name}",
-                "clips": counts,
-                "dropped_clips": dropped,
-                "edits_rendered": rendered,
-                "rejected_states": sum(len(keys) for keys in rejected.values()),
-            },
-            indent=1,
-        )
-        + "\n"
-    )
+    counts = write_splits((Clip.from_json(clip) for clip in clips), DATA / "datasets" / name)
+    volume.commit()
+    return {
+        "dataset": f"/data/datasets/{name}",
+        "clips": counts,
+        "dropped_clips": len(plans) - len(clips),
+        "edits_rendered": rendered,
+        "rejected_states": sum(len(keys) for keys in rejected.values()),
+        "scenes_whose_empty_base_failed": failed_bases,
+    }
+
+
+@app.local_entrypoint()
+def main(
+    scenes: int = 4,
+    clips_per_scene: int = 5,
+    seed: int = 0,
+    run: str = "dev",
+    steps: int = 30,
+    judge_model: str = "google/gemini-2.5-flash",
+    verify: bool = True,
+    dataset: str = "",
+) -> None:
+    summary = render_dataset.remote(scenes, clips_per_scene, seed, run, steps, judge_model, verify, dataset)
+    sys.stdout.write(json.dumps(summary, indent=1) + "\n")

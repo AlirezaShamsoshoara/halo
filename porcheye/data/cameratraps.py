@@ -1,18 +1,15 @@
 """Caltech Camera Traps (LILA, CDLA-Permissive) as PorchEye clips: animal bursts and empty triggers.
 
-    python -m porcheye.data.cameratraps --metadata caltech_camera_traps.json.zip --splits CaltechCameraTrapsSplits_v0.json --out cct_plans.jsonl
-
-Writes clip plans whose frames are LILA image URLs; `collect.py` downloads and resizes them on Modal.
+Builds clip plans whose frames are LILA image URLs, on Modal: `modal run porcheye/data/collect.py::plan --source cct`,
+then `::collect` downloads and resizes them.
 A clip strings together the bursts of one camera within half an hour of one night or day. CCT's own
 val locations become our test split, so no camera appears in two splits.
 """
 
 from __future__ import annotations
 
-import argparse
 import json
 import random
-import sys
 import zipfile
 import zlib
 from collections import defaultdict
@@ -148,30 +145,6 @@ def build_clips(bursts: list[Burst], test_locations: set[str], seed: int, empty_
     return sorted(clips + empty[:keep_empty], key=lambda clip: clip.id)
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--metadata", type=Path, required=True)
-    parser.add_argument("--splits", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--max-clips", type=int, help="keep a seeded sample of this many clips per split share")
-    args = parser.parse_args(argv)
-    test_locations = set(_load_json(args.splits)["splits"]["val"])
-    clips = build_clips(load_bursts(args.metadata), test_locations, args.seed)
-    if args.max_clips and len(clips) > args.max_clips:
-        clips = sorted(random.Random(args.seed).sample(clips, args.max_clips), key=lambda clip: clip.id)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    with args.out.open("w", encoding="utf-8") as handle:
-        for clip in clips:
-            handle.write(json.dumps(clip.to_json()) + "\n")
-    counts = defaultdict(int)
-    for clip in clips:
-        counts[clip.split] += 1
-    sys.stdout.write(
-        json.dumps({"clips": len(clips), "by_split": dict(counts), "with_animals": sum(bool(c.events) for c in clips)})
-        + "\n"
-    )
-
-
-if __name__ == "__main__":
-    main()
+def build_plans(metadata: Path, splits: Path, seed: int) -> list[Clip]:
+    """Clips from LILA's metadata and split files; CCT's own val locations become our test split."""
+    return build_clips(load_bursts(metadata), set(_load_json(splits)["splits"]["val"]), seed)

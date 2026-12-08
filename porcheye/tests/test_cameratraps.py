@@ -1,6 +1,6 @@
 import json
 
-from porcheye.data.cameratraps import IMAGE_BASE, build_clips, load_bursts
+from porcheye.data.cameratraps import IMAGE_BASE, build_clips, build_plans, load_bursts
 
 
 def _metadata(tmp_path):
@@ -51,3 +51,10 @@ def test_build_clips_strings_bursts_of_one_camera_and_day(tmp_path):
     ]
     assert by_camera["cct-20"].split == "test" and by_camera["cct-20"].events == []
     assert night.split in {"train", "val"}
+
+
+def test_build_plans_reads_cct_val_locations_as_our_test_split(tmp_path):
+    splits = tmp_path / "splits.json"
+    splits.write_text(json.dumps({"splits": {"train": ["20"], "val": ["10"]}}))
+    clips = build_plans(_metadata(tmp_path), splits, seed=0)
+    assert [(clip.camera, clip.split) for clip in clips] == [("cct-10", "test")]

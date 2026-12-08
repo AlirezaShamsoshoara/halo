@@ -1,6 +1,10 @@
+import io
+import json
+import urllib.request
+
 import pytest
 
-from porcheye.data.meva import parse_activities, plan_video
+from porcheye.data.meva import find_next_page_url, list_activity_paths, parse_activities, plan_paths, plan_video
 
 _YAML = """
 - {'meta': 'header'}
@@ -44,3 +48,48 @@ def test_plan_video_keeps_only_windows_whose_activities_all_map():
 def test_plan_video_rejects_unknown_names():
     with pytest.raises(ValueError):
         plan_video("not-a-meva-name", "11", [], seed=0)
+
+
+def test_find_next_page_url_reads_the_link_header():
+    header = '<https://h/tree?page_token=abc>; rel="next", <https://h/tree?page=1>; rel="first"'
+    assert find_next_page_url(header) == "https://h/tree?page_token=abc"
+    assert find_next_page_url('<https://h/tree?page=1>; rel="first"') is None
+    assert find_next_page_url(None) is None
+
+
+class _Response(io.BytesIO):
+    def __init__(self, entries, link):
+        super().__init__(json.dumps(entries).encode())
+        self.headers = {"Link": link} if link else {}
+
+
+def test_list_activity_paths_follows_pages_and_keeps_activity_files(monkeypatch):
+    pages = {
+        "first": (
+            [{"type": "tree", "path": "a/11"}, {"type": "blob", "path": f"a/11/{_NAME}.activities.yml"}],
+            '<next-url>; rel="next"',
+        ),
+        "next-url": (
+            [{"type": "blob", "path": f"a/11/{_NAME}.geom.yml"}, {"type": "blob", "path": "a/12/x.activities.yml"}],
+            None,
+        ),
+    }
+    seen = []
+
+    def fake_urlopen(url, timeout):
+        key = "next-url" if url == "next-url" else "first"
+        seen.append(url)
+        return _Response(*pages[key])
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    assert list_activity_paths() == ["a/11/" + _NAME + ".activities.yml", "a/12/x.activities.yml"]
+    assert "recursive=true" in seen[0] and seen[1] == "next-url"
+
+
+def test_plan_paths_reads_each_file_and_skips_names_that_are_not_meva_clips():
+    texts = {f"kitware/2018-03-07/11/{_NAME}.activities.yml": _YAML, "kitware/README.activities.yml": "[]"}
+    clips = plan_paths(sorted(texts), texts.__getitem__, seed=0)
+    assert clips and all(clip.camera == "meva-G423" for clip in clips)
+    assert (
+        clips[0].frames[0].image.startswith("https://mevadata-public-01.s3.amazonaws.com/drops-123-r13/2018-03-07/11/")
+    )
