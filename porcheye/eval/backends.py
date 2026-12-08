@@ -1,14 +1,22 @@
-"""Generation backends for the eval: transformers in the Halo image, a vLLM server, or fixed baselines."""
+"""Generation backends for the eval: transformers in the Halo image, a vLLM server, or fixed baselines.
+
+Every backend answers a batch of open conversations, each a message list whose image placeholders pair in order
+with its PIL images.
+"""
 
 from __future__ import annotations
 
 import base64
+import io
 import json
 import time
 import urllib.request
 import zlib
-from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from typing import Any, Protocol
+
+from PIL import Image
 
 from porcheye.records import summarize
 from porcheye.schema import Clip, target_json
@@ -21,38 +29,56 @@ class Generation:
     latency_s: float
 
 
-def row_seed(seed: int, row_id: str) -> int:
-    """A per-row seed that does not depend on row order or batch composition."""
-    return zlib.crc32(f"{seed}:{row_id}".encode()) & 0x7FFFFFFF
+@dataclass
+class Conversation:
+    """One eval row being answered: its turns so far and the images they show."""
+
+    row: dict[str, Any]
+    clip: Clip
+    messages: list[dict[str, Any]]
+    images: list[Image.Image]
+    turns: list[Generation] = field(default_factory=list)
+
+
+def row_seed(seed: int, key: str) -> int:
+    """A per-request seed that does not depend on request order or batch composition."""
+    return zlib.crc32(f"{seed}:{key}".encode()) & 0x7FFFFFFF
 
 
 class Backend(Protocol):
-    def generate(self, row: dict[str, Any], clip: Clip, seed: int) -> Generation: ...
+    def generate_many(self, conversations: list[Conversation], seed: int) -> list[Generation]: ...
 
 
-def _question(row: dict[str, Any], clip: Clip):
-    return next((q for q in clip.questions if q.text == row["question"]), None)
+def _question(conversation: Conversation):
+    return next((q for q in conversation.clip.questions if q.text == conversation.row["question"]), None)
 
 
 class GoldBackend:
     """Replies with the ground truth: an upper bound and a check of the scoring path."""
 
-    def generate(self, row: dict[str, Any], clip: Clip, seed: int) -> Generation:
-        question = _question(row, clip)
-        return Generation(
-            target_json(clip.events, summarize(clip.events), question.answer if question else None), None, 0.0
-        )
+    def generate_many(self, conversations: list[Conversation], seed: int) -> list[Generation]:
+        out = []
+        for conversation in conversations:
+            question = _question(conversation)
+            events = conversation.clip.events
+            out.append(
+                Generation(target_json(events, summarize(events), question.answer if question else None), None, 0.0)
+            )
+        return out
 
 
 class EmptyBackend:
     """Always reports that nothing happened: the floor for recall and the ceiling for false alerts."""
 
-    def generate(self, row: dict[str, Any], clip: Clip, seed: int) -> Generation:
-        return Generation(target_json([], "Nothing happened.", "No." if row["question"] else None), None, 0.0)
+    def generate_many(self, conversations: list[Conversation], seed: int) -> list[Generation]:
+        return [
+            Generation(target_json([], "Nothing happened.", "No." if c.row["question"] else None), None, 0.0)
+            for c in conversations
+        ]
 
 
 class TransformersBackend:
-    """Runs a Hub or local checkpoint with transformers on the local GPU."""
+    """Runs a Hub or local checkpoint with transformers on the local GPU, `batch_size` conversations at a time."""
 
     def __init__(
         self,
@@ -62,6 +88,7 @@ class TransformersBackend:
         max_new_tokens: int,
         adapter: str | None = None,
         chat_template: str | None = None,
+        batch_size: int = 8,
     ) -> None:
         import torch  # noqa: PLC0415 - heavy, only for this backend
         from transformers import AutoModelForImageTextToText, AutoProcessor  # noqa: PLC0415
@@ -71,28 +98,39 @@ class TransformersBackend:
         if chat_template:
             with open(chat_template, encoding="utf-8") as handle:
                 self.processor.chat_template = handle.read()
+        self.processor.tokenizer.padding_side = "left"
         self.model = AutoModelForImageTextToText.from_pretrained(model, dtype=torch.bfloat16, device_map="auto")
         if adapter:
             from peft import PeftModel  # noqa: PLC0415
 
             self.model = PeftModel.from_pretrained(self.model, adapter)
         self.model.eval()
-        self.temperature, self.top_p, self.max_new_tokens = temperature, top_p, max_new_tokens
+        self.temperature, self.top_p, self.max_new_tokens, self.batch_size = (
+            temperature,
+            top_p,
+            max_new_tokens,
+            batch_size,
+        )
 
-    def generate_batch(self, rows: list[dict[str, Any]], seed: int) -> list[Generation]:
-        """Generate for several rows in one padded batch; the batch shares one seed, set from its first row."""
-        from PIL import Image  # noqa: PLC0415
+    def generate_many(self, conversations: list[Conversation], seed: int) -> list[Generation]:
+        out = []
+        for start in range(0, len(conversations), self.batch_size):
+            out.extend(self._batch(conversations[start : start + self.batch_size], seed))
+        return out
 
+    def _batch(self, conversations: list[Conversation], seed: int) -> list[Generation]:
         texts = [
             self.processor.apply_chat_template(
-                row["messages"], add_generation_prompt=True, tokenize=False, enable_thinking=False
+                c.messages, add_generation_prompt=True, tokenize=False, enable_thinking=False
             )
-            for row in rows
+            for c in conversations
         ]
-        images = [[Image.open(path).convert("RGB") for path in row["images"]] for row in rows]
-        self.processor.tokenizer.padding_side = "left"
-        inputs = self.processor(text=texts, images=images, return_tensors="pt", padding=True).to(self.model.device)
-        self._torch.manual_seed(row_seed(seed, rows[0]["id"]))
+        inputs = self.processor(
+            text=texts, images=[c.images for c in conversations], return_tensors="pt", padding=True
+        )
+        inputs = inputs.to(self.model.device)
+        first = conversations[0]
+        self._torch.manual_seed(row_seed(seed, f"{first.row['id']}:{len(first.turns)}"))
         started = time.perf_counter()
         with self._torch.inference_mode():
             output = self.model.generate(
@@ -102,74 +140,68 @@ class TransformersBackend:
                 temperature=self.temperature if self.temperature > 0 else None,
                 top_p=self.top_p if self.temperature > 0 else None,
             )
-        elapsed = (time.perf_counter() - started) / len(rows)
-        new_tokens = output[:, inputs["input_ids"].shape[1] :]
+        elapsed = (time.perf_counter() - started) / len(conversations)
         pad = self.processor.tokenizer.pad_token_id
         replies = []
-        for tokens in new_tokens:
+        for tokens in output[:, inputs["input_ids"].shape[1] :]:
             count = int((tokens != pad).sum()) if pad is not None else int(tokens.shape[0])
             replies.append(Generation(self.processor.decode(tokens, skip_special_tokens=True), count, elapsed))
         return replies
 
-    def generate(self, row: dict[str, Any], clip: Clip, seed: int) -> Generation:
-        from PIL import Image  # noqa: PLC0415
 
-        images = [Image.open(path).convert("RGB") for path in row["images"]]
-        text = self.processor.apply_chat_template(
-            row["messages"], add_generation_prompt=True, tokenize=False, enable_thinking=False
-        )
-        inputs = self.processor(text=[text], images=[images], return_tensors="pt").to(self.model.device)
-        self._torch.manual_seed(row_seed(seed, row["id"]))
-        started = time.perf_counter()
-        with self._torch.inference_mode():
-            output = self.model.generate(
-                **inputs,
-                max_new_tokens=self.max_new_tokens,
-                do_sample=self.temperature > 0,
-                temperature=self.temperature if self.temperature > 0 else None,
-                top_p=self.top_p if self.temperature > 0 else None,
-            )
-        new_tokens = output[0, inputs["input_ids"].shape[1] :]
-        reply = self.processor.decode(new_tokens, skip_special_tokens=True)
-        return Generation(reply, int(new_tokens.shape[0]), time.perf_counter() - started)
+def _data_uri(image: Image.Image) -> str:
+    buffer = io.BytesIO()
+    image.convert("RGB").save(buffer, format="JPEG", quality=90)
+    return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode()
+
+
+def wire_messages(messages: list[dict[str, Any]], images: list[Image.Image]) -> list[dict[str, Any]]:
+    """The conversation in OpenAI chat form, each image placeholder replaced by its picture as a data URI."""
+    pictures = iter(images)
+    out = []
+    for message in messages:
+        content = message["content"]
+        if isinstance(content, list):
+            parts = []
+            for part in content:
+                if part["type"] == "image":
+                    parts.append({"type": "image_url", "image_url": {"url": _data_uri(next(pictures))}})
+                else:
+                    parts.append({"type": "text", "text": part["text"]})
+            content = parts
+        out.append({"role": message["role"], "content": content})
+    return out
 
 
 class VLLMBackend:
-    """Calls a running vLLM (or any OpenAI-compatible) server; images go as JPEG data URIs."""
+    """Calls a running vLLM (or any OpenAI-compatible) server with `workers` requests in flight."""
 
     def __init__(
-        self, base_url: str, model: str, temperature: float, top_p: float, max_new_tokens: int, timeout_s: float = 300
+        self,
+        base_url: str,
+        model: str,
+        temperature: float,
+        top_p: float,
+        max_new_tokens: int,
+        workers: int = 32,
+        timeout_s: float = 300,
     ) -> None:
         self.url = base_url.rstrip("/") + "/v1/chat/completions"
-        self.model, self.temperature, self.top_p, self.max_new_tokens, self.timeout_s = (
-            model,
-            temperature,
-            top_p,
-            max_new_tokens,
-            timeout_s,
-        )
+        self.model, self.temperature, self.top_p, self.max_new_tokens = model, temperature, top_p, max_new_tokens
+        self.workers, self.timeout_s = workers, timeout_s
 
-    @staticmethod
-    def _content(row: dict[str, Any]) -> list[dict[str, Any]]:
-        images = iter(row["images"])
-        parts = []
-        for part in row["messages"][0]["content"]:
-            if part["type"] == "image":
-                with open(next(images), "rb") as handle:
-                    encoded = base64.b64encode(handle.read()).decode()
-                parts.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{encoded}"}})
-            else:
-                parts.append({"type": "text", "text": part["text"]})
-        return parts
+    def generate_many(self, conversations: list[Conversation], seed: int) -> list[Generation]:
+        with ThreadPoolExecutor(max_workers=max(1, self.workers)) as pool:
+            return list(pool.map(lambda c: self._one(c, seed), conversations))
 
-    def generate(self, row: dict[str, Any], clip: Clip, seed: int) -> Generation:
+    def _one(self, conversation: Conversation, seed: int) -> Generation:
         body = {
             "model": self.model,
-            "messages": [{"role": "user", "content": self._content(row)}],
+            "messages": wire_messages(conversation.messages, conversation.images),
             "temperature": self.temperature,
             "top_p": self.top_p,
             "max_tokens": self.max_new_tokens,
-            "seed": row_seed(seed, row["id"]),
+            "seed": row_seed(seed, f"{conversation.row['id']}:{len(conversation.turns)}"),
             "chat_template_kwargs": {"enable_thinking": False},
         }
         request = urllib.request.Request(
@@ -179,8 +211,5 @@ class VLLMBackend:
         with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
             payload = json.load(response)
         usage = payload.get("usage") or {}
-        return Generation(
-            payload["choices"][0]["message"]["content"] or "",
-            usage.get("completion_tokens"),
-            time.perf_counter() - started,
-        )
+        text = payload["choices"][0]["message"]["content"] or ""
+        return Generation(text, usage.get("completion_tokens"), time.perf_counter() - started)

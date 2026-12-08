@@ -57,11 +57,12 @@ def test_sample_questions_mixes_positive_and_negative():
 def test_summary_states_events_in_order():
     summary = summarize(
         [
-            Event("person_leaves", 200, 201, actor="courier"),
-            Event("package_delivered", 100, 105, actor="courier", object="box"),
+            Event("person_leaves", 200, 201, actor="courier", zone="front_door"),
+            Event("package_delivered", 100, 105, actor="courier", object="box", zone="porch"),
         ]
     )
-    assert summary == "A courier left a box at the front door at 00:01:40. A courier left the front door at 00:03:20."
+    assert summary == "A courier left a box at the porch at 00:01:40. A courier left the front door at 00:03:20."
+    assert summarize([Event("person_arrives", 30, 30)]) == "A person arrived at 00:00:30."
     assert summarize([]) == "Nothing happened."
 
 

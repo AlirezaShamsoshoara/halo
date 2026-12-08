@@ -6,7 +6,7 @@
 `plan` reads a source's public annotations and writes `/data/plans/<source>.jsonl`: clips whose frames are
 image URLs (Caltech Camera Traps) or `<video URL>#t=<seconds>` (MEVA). `collect` downloads or extracts each
 frame, downscales it to 768 px and writes `<split>/frames/<clip id>/<index>.jpg` and the split indexes under
-`/data/datasets/<dataset>`. A clip with a frame that fails is dropped, not half-written. The machine that runs
+`/data/datasets/<dataset>`; for video clips a person detector then retimes arrivals and departures. A clip with a frame that fails is dropped, not half-written. The machine that runs
 `modal run` only submits the jobs and prints their counts.
 """
 
@@ -28,8 +28,9 @@ from pathlib import Path
 import modal
 from PIL import Image
 
-from porcheye.data.cameratraps import METADATA_URL, SPLITS_URL, build_plans
-from porcheye.data.meva import FPS, RAW_BASE, list_activity_paths, plan_paths
+from porcheye.data.cameratraps import BOXES_URL, METADATA_URL, SPLITS_URL, build_plans
+from porcheye.data.meva import ANNOTATION_ROOTS, FPS, plan_paths, unique_videos
+from porcheye.data.people import PersonDetector
 from porcheye.dataset import write_splits
 from porcheye.keyframes import extract_frames, to_jpeg
 from porcheye.schema import Clip
@@ -37,14 +38,21 @@ from porcheye.schema import Clip
 DATA = Path("/data")
 PLANS = DATA / "plans"
 SOURCES = ("cct", "meva")
+MEVA_REPO = "https://gitlab.kitware.com/meva/meva-data-repo.git"
 logger = logging.getLogger(__name__)
 
 app = modal.App("porcheye-collect")
 volume = modal.Volume.from_name("porcheye-data", create_if_missing=True, version=2)
 image = (
     modal.Image.debian_slim(python_version="3.12")
-    .apt_install("ffmpeg")
+    .apt_install("ffmpeg", "git")
     .pip_install("pillow", "numpy", "scipy", "pyyaml")
+    .add_local_python_source("porcheye")
+)
+detector_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .pip_install("torch", "transformers>=4.50", "pillow", "numpy", "scipy", "pyyaml", "huggingface_hub[hf_transfer]")
+    .env({"HF_HUB_ENABLE_HF_TRANSFER": "1", "HF_HOME": "/data/hf"})
     .add_local_python_source("porcheye")
 )
 
@@ -64,15 +72,29 @@ def _download(url: str, attempts: int = 3) -> bytes:
 def _source_plans(source: str, seed: int) -> list[Clip]:
     if source == "cct":
         with tempfile.TemporaryDirectory() as tmp:
-            metadata, splits = Path(tmp) / "metadata.json.zip", Path(tmp) / "splits.json"
-            metadata.write_bytes(_download(METADATA_URL))
-            splits.write_bytes(_download(SPLITS_URL))
-            return build_plans(metadata, splits, seed)
-    paths = list_activity_paths()
-    with ThreadPoolExecutor(max_workers=16) as pool:
-        texts = pool.map(lambda path: _download(f"{RAW_BASE}/{path}").decode("utf-8"), paths)
-        by_path = dict(zip(paths, texts, strict=True))
-    return plan_paths(paths, by_path.__getitem__, seed)
+            metadata, splits, boxes = (
+                Path(tmp) / "metadata.json.zip",
+                Path(tmp) / "splits.json",
+                Path(tmp) / "boxes.json",
+            )
+            for path, url in ((metadata, METADATA_URL), (splits, SPLITS_URL), (boxes, BOXES_URL)):
+                path.write_bytes(_download(url))
+            return build_plans(metadata, splits, boxes, seed)
+    with tempfile.TemporaryDirectory() as tmp:
+        checkout = Path(tmp) / "meva"
+        git = ["git", "-C", str(checkout)]
+        subprocess.run(
+            ["git", "clone", "--depth", "1", "--filter=blob:none", "--no-checkout", MEVA_REPO, str(checkout)],
+            check=True,
+        )
+        subprocess.run([*git, "sparse-checkout", "set", *ANNOTATION_ROOTS], check=True)
+        subprocess.run([*git, "checkout"], check=True)
+        paths = [
+            str(path.relative_to(checkout))
+            for root in ANNOTATION_ROOTS
+            for path in (checkout / root).rglob("*.activities.yml")
+        ]
+        return plan_paths(unique_videos(paths), lambda path: (checkout / path).read_text(encoding="utf-8"), seed)
 
 
 @app.function(image=image, volumes={"/data": volume}, timeout=3600, cpu=4, memory=16384)
@@ -111,7 +133,7 @@ def fetch_chunk(dataset: str, clips: list[dict]) -> list[dict]:
                 relative = f"{clip['split']}/frames/{clip['id']}/{index:03d}.jpg"
                 (root / relative).parent.mkdir(parents=True, exist_ok=True)
                 (root / relative).write_bytes(to_jpeg(Image.open(io.BytesIO(blob)), max_side=768, quality=88))
-                frames.append({"time": frame["time"], "image": relative})
+                frames.append({"time": frame["time"], "image": relative, "objects": frame.get("objects", [])})
             done.append({**clip, "frames": frames, "meta": {**clip.get("meta", {}), "frame_sources": urls}})
     volume.commit()
     return done
@@ -129,11 +151,21 @@ def extract_video(dataset: str, video_url: str, clips: list[dict]) -> list[dict]
         except OSError as error:
             logger.warning("dropping %d clips of %s: %s", len(clips), video_url, error)
             return []
-        probe = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate"]
-        rate = subprocess.run([*probe, "-of", "csv=p=0", str(video)], check=True, capture_output=True, text=True)
-        numerator, _, denominator = rate.stdout.strip().partition("/")
+        probe = [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height,r_frame_rate",
+        ]
+        found = subprocess.run([*probe, "-of", "json", str(video)], check=True, capture_output=True, text=True)
+        stream = json.loads(found.stdout)["streams"][0]
+        numerator, _, denominator = stream["r_frame_rate"].partition("/")
         if abs(float(numerator) / float(denominator or 1) - FPS) > 0.5:
-            raise RuntimeError(f"{video_url} runs at {rate.stdout.strip()} fps; the plans assume {FPS}")
+            raise RuntimeError(f"{video_url} runs at {stream['r_frame_rate']} fps; the plans assume {FPS}")
+        width, height = int(stream["width"]), int(stream["height"])
         for clip in clips:
             offsets = [float(frame["image"].rsplit("#t=", 1)[1]) for frame in clip["frames"]]
             out_dir = root / clip["split"] / "frames" / clip["id"]
@@ -143,12 +175,49 @@ def extract_video(dataset: str, video_url: str, clips: list[dict]) -> list[dict]
                 logger.warning("dropping %s: %s", clip["id"], error)
                 continue
             frames = [
-                {"time": frame["time"], "image": str(path.relative_to(root))}
+                {
+                    "time": frame["time"],
+                    "image": str(path.relative_to(root)),
+                    "objects": [normalize_object(obj, width, height) for obj in frame.get("objects", [])],
+                }
                 for frame, path in zip(clip["frames"], paths, strict=True)
             ]
             done.append({**clip, "frames": frames, "meta": {**clip.get("meta", {}), "frame_source": video_url}})
     volume.commit()
     return done
+
+
+def normalize_object(obj: dict, width: int, height: int) -> dict:
+    """An object with a pixel box (`box_px`) given its 0-1000 box instead; one already normalized is kept."""
+    if "box_px" not in obj:
+        return obj
+    x0, y0, x1, y1 = obj["box_px"]
+    box = [round(1000 * x0 / width), round(1000 * y0 / height), round(1000 * x1 / width), round(1000 * y1 / height)]
+    return {key: value for key, value in obj.items() if key != "box_px"} | {"box": box}
+
+
+@app.cls(image=detector_image, gpu="L4", volumes={"/data": volume}, timeout=3600, max_containers=4)
+class PeopleDetector:
+    """Retimes video clips' arrivals and departures from the people a detector sees in each keyframe."""
+
+    @modal.enter()
+    def load(self) -> None:
+        self.detector = PersonDetector("cuda")
+
+    @modal.method()
+    def relabel(self, dataset: str, clips: list[dict]) -> list[dict]:
+        volume.reload()
+        root = DATA / "datasets" / dataset
+        out = []
+        for raw in clips:
+            clip = Clip.from_json(raw)
+            frames = sorted(clip.frames, key=lambda frame: frame.time)
+            relabeled = self.detector.relabel(
+                clip, [Image.open(root / frame.image).convert("RGB") for frame in frames]
+            )
+            if relabeled is not None:
+                out.append(relabeled.to_json())
+        return out
 
 
 def sample_by_split(clips: list[dict], max_clips: int, seed: int) -> list[dict]:
@@ -186,7 +255,11 @@ def collect_frames(plans: str, dataset: str, max_clips: int = 0, seed: int = 0, 
             by_video[clip["frames"][0]["image"].rsplit("#t=", 1)[0]].append(clip)
         videos = sorted(by_video)
         batches = extract_video.map([dataset] * len(videos), videos, [by_video[video] for video in videos])
-        done += [clip for batch in batches for clip in batch]
+        extracted = [clip for batch in batches for clip in batch]
+        chunks = [extracted[index : index + chunk] for index in range(0, len(extracted), chunk)]
+        relabeled = [clip for batch in PeopleDetector().relabel.map([dataset] * len(chunks), chunks) for clip in batch]
+        logger.warning("person detector kept %d of %d video clips", len(relabeled), len(extracted))
+        done += relabeled
     counts = write_splits((Clip.from_json(clip) for clip in done), DATA / "datasets" / dataset)
     volume.commit()
     return {"dataset": f"/data/datasets/{dataset}", "clips": counts, "dropped": len(clips) - len(done)}

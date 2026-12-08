@@ -5,10 +5,15 @@ from __future__ import annotations
 import json
 import random
 from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
+from PIL import Image
+
+from porcheye.keyframes import to_jpeg
 from porcheye.records import sft_rows
 from porcheye.schema import Clip
+from porcheye.zoom import CROP_SIDE, crop
 
 
 def mix_train(
@@ -33,19 +38,39 @@ def mix_train(
     return picked
 
 
-def sft_records(clips: Iterable[Clip], max_questions: int = 2) -> list[dict[str, Any]]:
-    """Rows for Halo: `messages` as JSON text (its content mixes strings and part lists) and `images` as paths."""
+def materialize_images(row: dict[str, Any], crop_dir: Path) -> list[str]:
+    """The row's image paths, each zoom entry (`{"crop_of", "box"}`) cut from its frame into `crop_dir`."""
+    paths = []
+    for index, entry in enumerate(row["images"]):
+        if isinstance(entry, str):
+            paths.append(entry)
+            continue
+        out = crop_dir / f"{row['id'].replace(':', '_')}-{index:02d}.jpg"
+        if not out.exists():
+            out.parent.mkdir(parents=True, exist_ok=True)
+            with Image.open(entry["crop_of"]) as frame:
+                out.write_bytes(to_jpeg(crop(frame, tuple(entry["box"])), max_side=CROP_SIDE, quality=90))
+        paths.append(str(out))
+    return paths
+
+
+def sft_records(
+    clips: Iterable[Clip], crop_dir: Path, max_questions: int = 2, zoom: bool = True
+) -> list[dict[str, Any]]:
+    """Rows for Halo: `messages` as JSON text (its content mixes strings and part lists) and `images` as paths,
+    zoom crops written under `crop_dir`."""
     out = []
     for clip in clips:
-        for row in sft_rows(clip, max_questions):
+        for row in sft_rows(clip, max_questions, zoom=zoom):
             out.append(
                 {
                     "id": row["id"],
                     "clip_id": row["clip_id"],
                     "source": row["source"],
                     "task": row["task"],
+                    "zooms": row["zooms"],
                     "messages": json.dumps(row["messages"], ensure_ascii=False),
-                    "images": row["images"],
+                    "images": materialize_images(row, crop_dir),
                 }
             )
     return out

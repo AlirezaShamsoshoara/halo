@@ -186,19 +186,35 @@ def compose_scene(job: dict) -> list[dict]:
 
     from porcheye.keyframes import to_jpeg  # noqa: PLC0415
     from porcheye.schema import Clip, Event, Frame, Question  # noqa: PLC0415
+    from porcheye.synth.boxes import diff_box, state_objects  # noqa: PLC0415
     from porcheye.synth.photometric import infrared, jitter  # noqa: PLC0415
 
     volume.reload()
     scene_dir = _scene_dir(job["run"], job["scene_id"])
     root = DATA / "datasets" / job["dataset"]
     rejected = set(job["rejected"])
+
+    def rendered(key: str) -> Path:
+        return scene_dir / "base.png" if key == "base" else scene_dir / "states" / f"{key}.png"
+
+    parents: dict[tuple[str, ...], tuple[str, ...]] = {(): ()}
+    boxes: dict[tuple[str, ...], list[int] | None] = {}
+    key_of = {tuple(step["state"]): step["key"] for step in job["edits"]}
+    for step in job["edits"]:
+        state, parent = tuple(step["state"]), next((s for s, k in key_of.items() if k == step["parent"]), ())
+        parents[state] = parent
+        if step["key"] not in rejected and rendered(step["key"]).exists():
+            with Image.open(rendered(step["key"])) as edited, Image.open(rendered(step["parent"])) as before:
+                boxes[state] = diff_box(edited, before)
     clips = []
     for plan in job["plans"]:
         if rejected & set(plan["state_keys"]):
             continue
         rng = random.Random(plan["photometric_seed"])
         frames = []
-        for index, (time, key) in enumerate(zip(plan["times"], plan["state_keys"], strict=True)):
+        for index, (time, key, state) in enumerate(
+            zip(plan["times"], plan["state_keys"], plan["states"], strict=True)
+        ):
             image = Image.open(scene_dir / "base.png" if key == "base" else scene_dir / "states" / f"{key}.png")
             image = jitter(image, rng)
             if plan["night"]:
@@ -206,7 +222,7 @@ def compose_scene(job: dict) -> list[dict]:
             relative = f"{plan['split']}/frames/{plan['id']}/{index:03d}.jpg"
             (root / relative).parent.mkdir(parents=True, exist_ok=True)
             (root / relative).write_bytes(to_jpeg(image, max_side=768, quality=rng.randint(72, 90)))
-            frames.append(Frame(time, relative))
+            frames.append(Frame(time, relative, state_objects(tuple(state), parents, boxes)))
         clip = Clip(
             plan["id"],
             "synthetic",
@@ -231,6 +247,7 @@ def _plan_job(plan: ClipPlan) -> dict:
         "night": plan.scene.night,
         "times": plan.times,
         "state_keys": [state_key(state) for state in plan.states],
+        "states": [list(state) for state in plan.states],
         "events": [asdict(event) for event in plan.events],
         "questions": [asdict(question) for question in plan.questions],
         "photometric_seed": plan.photometric_seed,
@@ -302,8 +319,9 @@ def render_dataset(
             "seed": seed,
             "rejected": rejected[sid],
             "plans": [_plan_job(plan) for plan in scene_plans],
+            "edits": edits["edits"],
         }
-        for sid, scene_plans in sorted(by_scene.items())
+        for (sid, scene_plans), edits in zip(sorted(by_scene.items()), edit_jobs, strict=True)
     ]
     clips = [clip for batch in compose_scene.map(compose_jobs) for clip in batch]
     counts = write_splits((Clip.from_json(clip) for clip in clips), DATA / "datasets" / name)

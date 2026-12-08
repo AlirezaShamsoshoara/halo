@@ -18,6 +18,7 @@ from porcheye.schema import (
     format_clock,
     target_json,
 )
+from porcheye.zoom import ZOOM_INSTRUCTION, ZoomRequest, demonstration_target, request_text, result_caption
 
 INSTRUCTION = f"""You are a home security camera assistant. The images above are keyframes from one camera, each preceded by the time it was taken. Report what happened, using only what is visible.
 
@@ -30,7 +31,9 @@ Reply with one JSON object and nothing else:
 - actor is one of {", ".join(ACTORS)}; object is one of {", ".join(OBJECTS)}; zone is one of {", ".join(ZONES)}; species is for animals only. Leave out a field you cannot tell.
 - Describe people only by their role and actions. Never guess identity, age, gender, ethnicity or intent.
 - If nothing happened, return an empty events list.
-- answer is null unless a question follows. Start a yes/no answer with Yes or No, give counts as digits and times as HH:MM:SS."""
+- answer is null unless a question follows. Start a yes/no answer with Yes or No, give counts as digits and times as HH:MM:SS.
+
+{ZOOM_INSTRUCTION}"""
 
 _PHRASES = {
     "person_arrives": "{actor} arrived at the {zone}",
@@ -41,6 +44,12 @@ _PHRASES = {
     "vehicle_arrives": "a vehicle arrived in the {zone}",
     "vehicle_leaves": "a vehicle left the {zone}",
     "animal_passes": "{species} passed through the {zone}",
+}
+_PHRASES_NO_ZONE = {
+    "person_arrives": "{actor} arrived",
+    "person_leaves": "{actor} left",
+    "package_delivered": "{actor} left {object}",
+    "package_picked_up": "{actor} picked up {object}",
 }
 _ACTOR_WORDS = {
     "person": "a person",
@@ -65,7 +74,12 @@ def summarize(events: Sequence[Event]) -> str:
     ordered = sorted(events, key=lambda event: (event.start, event.type))
     sentences = []
     for event in ordered[:_MAX_SUMMARY_EVENTS]:
-        phrase = _PHRASES[event.type].format(
+        template = (
+            _PHRASES_NO_ZONE[event.type]
+            if event.zone is None and event.type in _PHRASES_NO_ZONE
+            else _PHRASES[event.type]
+        )
+        phrase = template.format(
             actor=_ACTOR_WORDS.get(event.actor or "person", "a person"),
             object=_OBJECT_WORDS.get(event.object or "box", "a package"),
             zone=(event.zone or _DEFAULT_ZONES.get(event.type, "front_door")).replace("_", " "),
@@ -88,11 +102,30 @@ def user_content(frames: Sequence[Frame], question: str | None) -> list[dict[str
     return parts
 
 
-def _row(clip: Clip, question: Question | None, index: int, with_target: bool) -> dict[str, Any]:
+def zoom_turns(request: ZoomRequest, frame_image: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The two turns a zoom adds (the request, then the crop it returns) and the crop's image entry.
+
+    The entry names the frame and the box rather than a file: whoever writes the dataset cuts the crop.
+    """
+    turns = [
+        {"role": "assistant", "content": request_text(request)},
+        {"role": "user", "content": [{"type": "text", "text": result_caption(request)}, {"type": "image"}]},
+    ]
+    return turns, {"crop_of": frame_image, "box": list(request.box)}
+
+
+def _row(clip: Clip, question: Question | None, index: int, with_target: bool, zoom: bool = True) -> dict[str, Any]:
     frames = sorted(clip.frames, key=lambda frame: frame.time)
     messages: list[dict[str, Any]] = [
         {"role": "user", "content": user_content(frames, question.text if question else None)}
     ]
+    images: list[Any] = [frame.image for frame in frames]
+    request = demonstration_target(clip) if (with_target and zoom and question is None) else None
+    if request is not None:
+        stamps = [format_clock(frame.time) for frame in frames]
+        turns, crop_entry = zoom_turns(request, frames[stamps.index(request.time)].image)
+        messages.extend(turns)
+        images.append(crop_entry)
     summary = clip.meta.get("summary") or summarize(clip.events)
     if with_target:
         messages.append(
@@ -106,17 +139,18 @@ def _row(clip: Clip, question: Question | None, index: int, with_target: bool) -
         "split": clip.split,
         "task": "log" if question is None else f"qa_{question.kind}",
         "messages": messages,
-        "images": [frame.image for frame in frames],
+        "images": images,
+        "zooms": int(request is not None),
         "question": question.text if question else None,
         "answer_kind": question.kind if question else None,
         "answer_value_json": json.dumps(question.value) if question else None,
     }
 
 
-def sft_rows(clip: Clip, max_questions: int | None = None) -> list[dict[str, Any]]:
-    """One event-log row per clip plus one row per question."""
+def sft_rows(clip: Clip, max_questions: int | None = None, zoom: bool = True) -> list[dict[str, Any]]:
+    """One event-log row per clip, zooming where a labeled object is small, plus one row per question."""
     questions = clip.questions if max_questions is None else clip.questions[:max_questions]
-    rows = [_row(clip, None, 0, with_target=True)]
+    rows = [_row(clip, None, 0, with_target=True, zoom=zoom)]
     rows.extend(_row(clip, question, index, with_target=True) for index, question in enumerate(questions))
     return rows
 

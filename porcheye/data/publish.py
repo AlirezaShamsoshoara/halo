@@ -94,20 +94,22 @@ def build_and_push(
     val = [clip for clips in loaded["val"].values() for clip in clips]
     test = [clip for clips in loaded["test"].values() for clip in clips]
 
+    crops = DATA / "crops" / sft_repo.replace("/", "__")
     features = Features(
         {
             "id": Value("string"),
             "clip_id": Value("string"),
             "source": Value("string"),
             "task": Value("string"),
+            "zooms": Value("int32"),
             "messages": Value("string"),
             "images": Sequence(Image()),
         }
     )
     splits = DatasetDict(
         {
-            "train": Dataset.from_list(sft_records(train), features=features),
-            "validation": Dataset.from_list(sft_records(val), features=features),
+            "train": Dataset.from_list(sft_records(train, crops), features=features),
+            "validation": Dataset.from_list(sft_records(val, crops), features=features),
         }
     )
     splits.push_to_hub(sft_repo, private=True, max_shard_size="500MB")

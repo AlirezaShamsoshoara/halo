@@ -84,7 +84,7 @@ def extract_frames(video: Path, offsets: Sequence[float], out_dir: Path, max_sid
     Needs an ffmpeg binary, so it runs on the data-processing hosts, never in the eval.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
-    scale = f"scale='min({max_side},iw)':'min({max_side},ih)':force_original_aspect_ratio=decrease"
+    scale = f"scale='min({max_side},iw)':'min({max_side},ih)':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2"
     paths = []
     for index, offset in enumerate(offsets):
         path = out_dir / f"{index:03d}.jpg"

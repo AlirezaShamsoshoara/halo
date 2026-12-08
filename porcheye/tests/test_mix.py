@@ -2,6 +2,7 @@ import json
 from collections import Counter
 
 import pytest
+from PIL import Image
 
 from porcheye.data.mix import mix_train, sft_records
 from porcheye.schema import Clip, Event, Frame
@@ -32,8 +33,25 @@ def test_mix_train_follows_weights_and_never_refills():
         mix_train(sources, {"other": 1.0}, total=10, seed=0)
 
 
-def test_sft_records_store_messages_as_json_text():
-    rows = sft_records(_clips("cct", 1))
-    assert len(rows) == 1 and rows[0]["images"] == ["cct/0.jpg"]
+def test_sft_records_store_messages_as_json_text(tmp_path):
+    rows = sft_records(_clips("cct", 1), tmp_path / "crops")
+    assert len(rows) == 1 and rows[0]["images"] == ["cct/0.jpg"] and rows[0]["zooms"] == 0
     messages = json.loads(rows[0]["messages"])
     assert [m["role"] for m in messages] == ["user", "assistant"]
+
+
+def test_sft_records_cut_zoom_crops_into_files(tmp_path):
+    frame_path = tmp_path / "f.jpg"
+    Image.new("RGB", (320, 240), "white").save(frame_path)
+    clip = Clip(
+        "c",
+        "synthetic",
+        "cam",
+        "train",
+        [Frame(10.0, str(frame_path), [{"label": "box", "box": [480, 480, 520, 520]}])],
+        [Event("package_delivered", 10, 10)],
+    )
+    row = sft_records([clip], tmp_path / "crops", max_questions=0)[0]
+    assert row["zooms"] == 1 and row["images"][0] == str(frame_path)
+    with Image.open(row["images"][1]) as cropped:
+        assert max(cropped.size) == 512
