@@ -1,0 +1,317 @@
+"""Train, merge and evaluate PorchEye models with Halo on Modal GPUs, from this checkout.
+
+    modal run porcheye/train/modal_halo.py::train --config porcheye/recipes/sft-qwen3.5-9b-lora.yaml \
+        --dataset <user>/porcheye-sft --run-name pw-qwen-smoke --gpu H100 --max-steps 20
+    modal run porcheye/train/modal_halo.py::merge --run-name pw-qwen-s1 --hub-model-id <user>/porcheye-qwen3.5-9b
+    modal run porcheye/train/modal_halo.py::evaluate --model Qwen/Qwen3.5-9B --dataset <user>/porcheye-eval --tag base-qwen
+
+Training runs this checkout's Halo inside the public Halo 1.3.0 image (the competition branch's fixes
+included); evaluation serves the model with Halo's vLLM image and runs `porcheye.eval.run` against it.
+Needs Modal secrets `huggingface` (HF_TOKEN) and `wandb` (WANDB_API_KEY).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import statistics
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+import modal
+
+REPO = Path(__file__).resolve().parents[2]
+REMOTE_REPO = "/repo"
+RUNS = Path("/mnt/halo")
+IGNORE = [".git", "**/.git", "checkpoints", ".venvs", ".cache", "**/__pycache__", "**/*.log", "halo_runs"]
+HALO_VERSION = "1.3.0"
+SECRETS = [modal.Secret.from_name("huggingface"), modal.Secret.from_name("wandb")]
+
+app = modal.App("porcheye-halo")
+runs = modal.Volume.from_name("porcheye-runs", create_if_missing=True, version=2)
+data = modal.Volume.from_name("porcheye-data", create_if_missing=True, version=2)
+
+
+def _train_image(arch: str) -> modal.Image:
+    return (
+        modal.Image.from_registry(f"public.ecr.aws/whitecircle/halo:{arch}-{HALO_VERSION}")
+        .entrypoint([])
+        .run_commands("pip install --upgrade 'typing_extensions>=4.14' 'aiohttp>=3.12'")
+        .env(
+            {
+                "PYTHONPATH": REMOTE_REPO,
+                "CUDA_DEVICE_MAX_CONNECTIONS": "1",
+                "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+                "HF_HOME": f"{RUNS}/hf",
+                "HF_DATASETS_CACHE": f"{RUNS}/hf/datasets",
+                "TMPDIR": f"{RUNS}/tmp",
+                "HALO_DATA_ROOT": str(RUNS),
+                "WANDB_PROJECT": "porcheye",
+            }
+        )
+        .add_local_dir(REPO, REMOTE_REPO, ignore=IGNORE)
+    )
+
+
+hopper = _train_image("hopper")
+blackwell = _train_image("blackwell")
+vllm_image = (
+    modal.Image.from_registry(f"public.ecr.aws/whitecircle/halo:vllm-0.32.0-{HALO_VERSION}")
+    .entrypoint([])
+    .run_commands(f"python3 -m pip install --no-cache-dir 'modal=={modal.__version__}' scipy")
+    .env({"VLLM_SERVER_DEV_MODE": "0", "HF_HOME": f"{RUNS}/hf"})
+    .add_local_dir(REPO, REMOTE_REPO, ignore=IGNORE)
+)
+VOLUMES = {str(RUNS): runs, "/data": data}
+
+
+def _run_logged(command: list[str], log: Path, env: dict[str, str] | None = None) -> int:
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("w") as handle:
+        process = subprocess.Popen(
+            command, cwd=REMOTE_REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env
+        )
+        for line in process.stdout:
+            sys.stdout.write(line)
+            handle.write(line)
+        return process.wait()
+
+
+def _push(folder: Path, repo_id: str, ignore: list[str]) -> None:
+    from huggingface_hub import HfApi  # noqa: PLC0415 - container-only
+
+    api = HfApi()
+    api.create_repo(repo_id, private=True, exist_ok=True)
+    api.upload_folder(
+        repo_id=repo_id,
+        folder_path=str(folder),
+        ignore_patterns=ignore,
+        commit_message="PorchEye, trained with Halo",
+    )
+
+
+def _train(config: str, dataset: str, run_name: str, hub_model_id: str, max_steps: int, extra: list[str]) -> int:
+    for sub in ("hf/datasets", "tmp", "configs", "checkpoints", "logs"):
+        (RUNS / sub).mkdir(parents=True, exist_ok=True)
+    text = (Path(REMOTE_REPO) / config).read_text()
+    if "PORCHEYE_SFT_DATASET" not in text:
+        raise SystemExit(f"{config} has no PORCHEYE_SFT_DATASET placeholder to fill")
+    resolved = RUNS / "configs" / f"{run_name}.yaml"
+    resolved.write_text(text.replace("PORCHEYE_SFT_DATASET", dataset))
+    output = RUNS / "checkpoints" / run_name
+    command = [
+        sys.executable,
+        "scripts/training/sft.py",
+        str(resolved),
+        f"--output_dir={output}",
+        f"--run_name={run_name}",
+        *extra,
+    ]
+    if max_steps:
+        command.append(f"--max_steps={max_steps}")
+    started = time.time()
+    code = _run_logged(command, RUNS / "logs" / f"{run_name}.log")
+    (RUNS / "logs" / f"{run_name}.json").write_text(
+        json.dumps({"returncode": code, "wall_s": time.time() - started, "command": command})
+    )
+    if code == 0 and hub_model_id:
+        _push(output, hub_model_id, ignore=["checkpoint-*", "*.pt", "runs/*"])
+    runs.commit()
+    return code
+
+
+@app.function(image=hopper, gpu="H100", volumes=VOLUMES, secrets=SECRETS, timeout=24 * 3600)
+def train_h100(
+    config: str,
+    dataset: str,
+    run_name: str,
+    hub_model_id: str = "",
+    max_steps: int = 0,
+    extra: list[str] | None = None,
+) -> int:
+    return _train(config, dataset, run_name, hub_model_id, max_steps, extra or [])
+
+
+@app.function(image=hopper, gpu="H200", volumes=VOLUMES, secrets=SECRETS, timeout=24 * 3600)
+def train_h200(
+    config: str,
+    dataset: str,
+    run_name: str,
+    hub_model_id: str = "",
+    max_steps: int = 0,
+    extra: list[str] | None = None,
+) -> int:
+    return _train(config, dataset, run_name, hub_model_id, max_steps, extra or [])
+
+
+@app.function(image=blackwell, gpu="B200", volumes=VOLUMES, secrets=SECRETS, timeout=24 * 3600)
+def train_b200(
+    config: str,
+    dataset: str,
+    run_name: str,
+    hub_model_id: str = "",
+    max_steps: int = 0,
+    extra: list[str] | None = None,
+) -> int:
+    return _train(config, dataset, run_name, hub_model_id, max_steps, extra or [])
+
+
+@app.function(image=hopper, cpu=16, memory=196_608, volumes=VOLUMES, secrets=SECRETS, timeout=6 * 3600)
+def merge_run(run_name: str, hub_model_id: str = "") -> str:
+    """Fold a run's LoRA adapter into its base, so vLLM serves the vision tower's adapters too."""
+    runs.reload()
+    merged = RUNS / "merged" / run_name
+    command = [
+        sys.executable,
+        "scripts/after_training/merge_peft_adapters.py",
+        f"--adapter_dir={RUNS / 'checkpoints' / run_name}",
+        f"--output_dir={merged}",
+    ]
+    if _run_logged(command, RUNS / "logs" / f"{run_name}.merge.log") != 0:
+        raise SystemExit(f"merge of {run_name} failed; see logs/{run_name}.merge.log on the porcheye-runs volume")
+    if hub_model_id:
+        _push(merged, hub_model_id, ignore=[])
+    runs.commit()
+    return str(merged)
+
+
+def _serve(model: str, chat_template: str, max_model_len: int, gpus: int) -> subprocess.Popen:
+    command = [
+        "vllm",
+        "serve",
+        model,
+        "--served-model-name",
+        "porcheye",
+        "--port",
+        "8000",
+        "--max-model-len",
+        str(max_model_len),
+        "--limit-mm-per-prompt",
+        json.dumps({"image": 16}),
+        "--gpu-memory-utilization",
+        "0.9",
+        "--tensor-parallel-size",
+        str(gpus),
+    ]
+    if chat_template:
+        command += ["--chat-template", f"{REMOTE_REPO}/{chat_template}"]
+    server = subprocess.Popen(command)
+    deadline = time.time() + 1800
+    while time.time() < deadline:
+        if server.poll() is not None:
+            raise SystemExit(f"vLLM exited with {server.returncode} before it was healthy")
+        try:
+            with urllib.request.urlopen("http://localhost:8000/health", timeout=5) as response:
+                if response.status == 200:
+                    return server
+        except OSError:
+            time.sleep(5)
+    server.kill()
+    raise SystemExit("vLLM did not become healthy within 30 minutes")
+
+
+@app.function(image=vllm_image, gpu="H100", volumes=VOLUMES, secrets=SECRETS, timeout=12 * 3600)
+def evaluate_vllm(
+    model: str,
+    dataset: str,
+    tag: str,
+    split: str = "test",
+    seeds: list[int] | None = None,
+    chat_template: str = "",
+    max_questions: int = 2,
+    limit: int = 0,
+    max_model_len: int = 32768,
+) -> dict:
+    """Serve `model` (a Hub id or a path on the runs volume) and score it with the eval command for each seed."""
+    runs.reload()
+    server = _serve(model, chat_template, max_model_len, gpus=1)
+    out_dir = RUNS / "evals" / tag
+    out_dir.mkdir(parents=True, exist_ok=True)
+    env = {**os.environ, "PYTHONPATH": f"{REMOTE_REPO}:{os.environ.get('PYTHONPATH', '')}"}
+    reports = {}
+    try:
+        for seed in seeds or [0, 1, 2]:
+            out = out_dir / f"{split}-seed{seed}.json"
+            command = [
+                sys.executable,
+                "-m",
+                "porcheye.eval.run",
+                "--backend",
+                "vllm",
+                "--model",
+                "porcheye",
+                "--dataset",
+                dataset,
+                "--split",
+                split,
+                "--seed",
+                str(seed),
+                "--max-questions",
+                str(max_questions),
+                "--workers",
+                "32",
+                "--out",
+                str(out),
+                "--predictions",
+                str(out_dir / f"{split}-seed{seed}.predictions.jsonl"),
+            ]
+            if limit:
+                command += ["--limit", str(limit)]
+            if _run_logged(command, out_dir / f"{split}-seed{seed}.log", env=env) != 0:
+                raise SystemExit(f"eval seed {seed} failed; see evals/{tag} on the porcheye-runs volume")
+            reports[seed] = json.loads(out.read_text())
+    finally:
+        server.terminate()
+        runs.commit()
+    keys = (
+        "event_f1",
+        "event_precision",
+        "event_recall",
+        "false_alert_rate",
+        "start_mae_s",
+        "qa_accuracy",
+        "json_valid_rate",
+    )
+    summary = {
+        key: {"mean": statistics.mean(values), "std": statistics.pstdev(values)}
+        for key in keys
+        if (values := [r["overall"][key] for r in reports.values() if r["overall"][key] is not None])
+    }
+    summary["efficiency"] = {seed: r["efficiency"] for seed, r in reports.items()}
+    (out_dir / f"{split}-summary.json").write_text(json.dumps(summary, indent=1))
+    runs.commit()
+    return summary
+
+
+@app.local_entrypoint()
+def train(
+    config: str, dataset: str, run_name: str, gpu: str = "H100", hub_model_id: str = "", max_steps: int = 0
+) -> None:
+    function = {"H100": train_h100, "H200": train_h200, "B200": train_b200}[gpu]
+    code = function.remote(config, dataset, run_name, hub_model_id, max_steps)
+    if code != 0:
+        raise SystemExit(f"training exited with {code}; the log is logs/{run_name}.log on the porcheye-runs volume")
+
+
+@app.local_entrypoint()
+def merge(run_name: str, hub_model_id: str = "") -> None:
+    sys.stdout.write(merge_run.remote(run_name, hub_model_id) + "\n")
+
+
+@app.local_entrypoint()
+def evaluate(
+    model: str,
+    dataset: str,
+    tag: str,
+    split: str = "test",
+    chat_template: str = "",
+    limit: int = 0,
+    seeds: str = "0,1,2",
+) -> None:
+    summary = evaluate_vllm.remote(
+        model, dataset, tag, split, [int(s) for s in seeds.split(",")], chat_template, 2, limit
+    )
+    sys.stdout.write(json.dumps(summary, indent=1) + "\n")

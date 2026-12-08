@@ -1,0 +1,338 @@
+"""Render synthetic doorstep clips on Modal and write them as a PorchEye dataset on a Modal Volume.
+
+    modal run porcheye/synth/render.py --scenes 4 --clips-per-scene 5 --seed 0 --run dev
+
+Phases: base scenes (Qwen-Image, GPU), state edits per scene (Qwen-Image-Edit, GPU), a check of every
+rendered state by a vision model on OpenRouter (CPU), then frame composition (CPU). Every phase skips
+work whose output is already on the volume, so a rerun resumes.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import random
+import sys
+from dataclasses import asdict
+from pathlib import Path
+
+import modal
+
+from porcheye.synth.scenarios import ClipPlan, edit_plan, make_plans
+
+T2I_MODEL = "Qwen/Qwen-Image"
+EDIT_MODEL = "Qwen/Qwen-Image-Edit"
+NEGATIVE = "text, watermark, timestamp, cartoon, illustration, painting, blurry, deformed"
+WIDTH, HEIGHT = 1024, 768
+DATA = Path("/data")
+
+app = modal.App("porcheye-synth")
+volume = modal.Volume.from_name("porcheye-data", create_if_missing=True, version=2)
+gpu_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .pip_install(
+        "torch",
+        "diffusers>=0.35",
+        "transformers",
+        "accelerate",
+        "safetensors",
+        "pillow",
+        "numpy",
+        "scipy",
+        "huggingface_hub[hf_transfer]",
+    )
+    .env({"HF_HUB_ENABLE_HF_TRANSFER": "1", "HF_HOME": "/data/hf"})
+    .add_local_python_source("porcheye")
+)
+cpu_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .pip_install("pillow", "numpy", "scipy")
+    .add_local_python_source("porcheye")
+)
+
+
+def state_key(state: tuple[str, ...]) -> str:
+    return hashlib.sha1("\n".join(state).encode()).hexdigest()[:16] if state else "base"
+
+
+def _scene_dir(run: str, scene_id: str) -> Path:
+    return DATA / "synth" / run / "scenes" / scene_id
+
+
+@app.cls(
+    gpu="H100",
+    image=gpu_image,
+    volumes={"/data": volume},
+    secrets=[modal.Secret.from_name("huggingface")],
+    timeout=4 * 3600,
+    max_containers=4,
+)
+class BaseRenderer:
+    @modal.enter()
+    def load(self) -> None:
+        import torch  # noqa: PLC0415 - container-only
+        from diffusers import QwenImagePipeline  # noqa: PLC0415
+
+        self.torch = torch
+        self.pipe = QwenImagePipeline.from_pretrained(T2I_MODEL, torch_dtype=torch.bfloat16).to("cuda")
+
+    @modal.method()
+    def render(self, job: dict) -> str:
+        out = _scene_dir(job["run"], job["scene_id"]) / "base.png"
+        if out.exists():
+            return str(out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        generator = self.torch.Generator(device="cuda").manual_seed(job["seed"])
+        image = self.pipe(
+            prompt=job["prompt"],
+            negative_prompt=NEGATIVE,
+            width=WIDTH,
+            height=HEIGHT,
+            num_inference_steps=job["steps"],
+            true_cfg_scale=4.0,
+            generator=generator,
+        ).images[0]
+        image.save(out)
+        volume.commit()
+        return str(out)
+
+
+@app.cls(
+    gpu="H100",
+    image=gpu_image,
+    volumes={"/data": volume},
+    secrets=[modal.Secret.from_name("huggingface")],
+    timeout=6 * 3600,
+    max_containers=8,
+)
+class EditRenderer:
+    @modal.enter()
+    def load(self) -> None:
+        import torch  # noqa: PLC0415 - container-only
+        from diffusers import QwenImageEditPipeline  # noqa: PLC0415
+
+        self.torch = torch
+        self.pipe = QwenImageEditPipeline.from_pretrained(EDIT_MODEL, torch_dtype=torch.bfloat16).to("cuda")
+
+    @modal.method()
+    def render_scene(self, job: dict) -> int:
+        """Render a scene's states in order; each edit starts from its parent's rendered image."""
+        from PIL import Image  # noqa: PLC0415
+
+        volume.reload()
+        scene_dir = _scene_dir(job["run"], job["scene_id"])
+        (scene_dir / "states").mkdir(parents=True, exist_ok=True)
+        base = Image.open(scene_dir / "base.png").convert("RGB")
+        rendered = 0
+        for step in job["edits"]:
+            out = scene_dir / "states" / f"{step['key']}.png"
+            if out.exists():
+                continue
+            parent_path = (
+                scene_dir / "base.png" if step["parent"] == "base" else scene_dir / "states" / f"{step['parent']}.png"
+            )
+            generator = self.torch.Generator(device="cuda").manual_seed(job["seed"] + rendered)
+            image = self.pipe(
+                image=Image.open(parent_path).convert("RGB"),
+                prompt=step["instruction"],
+                negative_prompt=" ",
+                num_inference_steps=job["steps"],
+                true_cfg_scale=4.0,
+                generator=generator,
+            ).images[0]
+            image.resize(base.size).save(out)
+            (scene_dir / "states" / f"{step['key']}.json").write_text(json.dumps(step["state"]))
+            rendered += 1
+        volume.commit()
+        return rendered
+
+
+@app.function(
+    image=cpu_image,
+    volumes={"/data": volume},
+    secrets=[modal.Secret.from_name("openrouter")],
+    timeout=3600,
+    max_containers=16,
+)
+def verify_scene(job: dict) -> dict[str, dict]:
+    """Judge every rendered state (and the empty base) of a scene; verdicts are cached next to the images."""
+    from PIL import Image  # noqa: PLC0415
+
+    from porcheye.keyframes import to_jpeg  # noqa: PLC0415
+    from porcheye.synth.verify import judge_image  # noqa: PLC0415
+
+    volume.reload()
+    scene_dir = _scene_dir(job["run"], job["scene_id"])
+    cache = scene_dir / "verdicts.json"
+    verdicts = json.loads(cache.read_text()) if cache.exists() else {}
+    for key, state in job["states"]:
+        if key in verdicts:
+            continue
+        path = scene_dir / "base.png" if key == "base" else scene_dir / "states" / f"{key}.png"
+        verdict = judge_image(to_jpeg(Image.open(path), max_side=768), state, model=job["judge_model"])
+        verdicts[key] = asdict(verdict)
+    cache.write_text(json.dumps(verdicts, indent=1))
+    volume.commit()
+    return verdicts
+
+
+@app.function(image=cpu_image, volumes={"/data": volume}, timeout=3600, max_containers=16)
+def compose_scene(job: dict) -> list[dict]:
+    """Turn a scene's plans into JPEG keyframes and clip records, skipping clips that use a rejected state."""
+    from PIL import Image  # noqa: PLC0415
+
+    from porcheye.keyframes import to_jpeg  # noqa: PLC0415
+    from porcheye.schema import Clip, Event, Frame, Question  # noqa: PLC0415
+    from porcheye.synth.photometric import infrared, jitter  # noqa: PLC0415
+
+    volume.reload()
+    scene_dir = _scene_dir(job["run"], job["scene_id"])
+    root = DATA / "datasets" / job["dataset"]
+    rejected = set(job["rejected"])
+    clips = []
+    for plan in job["plans"]:
+        if rejected & set(plan["state_keys"]):
+            continue
+        rng = random.Random(plan["photometric_seed"])
+        frames = []
+        for index, (time, key) in enumerate(zip(plan["times"], plan["state_keys"], strict=True)):
+            image = Image.open(scene_dir / "base.png" if key == "base" else scene_dir / "states" / f"{key}.png")
+            image = jitter(image, rng)
+            if plan["night"]:
+                image = infrared(image, rng)
+            relative = f"{plan['split']}/frames/{plan['id']}/{index:03d}.jpg"
+            (root / relative).parent.mkdir(parents=True, exist_ok=True)
+            (root / relative).write_bytes(to_jpeg(image, max_side=768, quality=rng.randint(72, 90)))
+            frames.append(Frame(time, relative))
+        clip = Clip(
+            plan["id"],
+            "synthetic",
+            plan["scene_id"],
+            plan["split"],
+            frames,
+            [Event(**event) for event in plan["events"]],
+            [Question(**question) for question in plan["questions"]],
+            {"template": plan["template"], "night": plan["night"], "generator_seed": job["seed"], "run": job["run"]},
+        )
+        clips.append(clip.to_json())
+    volume.commit()
+    return clips
+
+
+@app.function(image=cpu_image, volumes={"/data": volume}, timeout=600)
+def write_index(dataset: str, clips: list[dict]) -> dict[str, int]:
+    from porcheye.dataset import write_splits  # noqa: PLC0415
+    from porcheye.schema import Clip  # noqa: PLC0415
+
+    counts = write_splits((Clip.from_json(clip) for clip in clips), DATA / "datasets" / dataset)
+    volume.commit()
+    return counts
+
+
+def _plan_job(plan: ClipPlan) -> dict:
+    return {
+        "id": plan.id,
+        "split": plan.split,
+        "template": plan.template,
+        "scene_id": plan.scene.id,
+        "night": plan.scene.night,
+        "times": plan.times,
+        "state_keys": [state_key(state) for state in plan.states],
+        "events": [asdict(event) for event in plan.events],
+        "questions": [asdict(question) for question in plan.questions],
+        "photometric_seed": plan.photometric_seed,
+    }
+
+
+@app.local_entrypoint()
+def main(
+    scenes: int = 4,
+    clips_per_scene: int = 5,
+    seed: int = 0,
+    run: str = "dev",
+    steps: int = 30,
+    judge_model: str = "google/gemini-2.5-flash",
+    verify: bool = True,
+    dataset: str = "",
+) -> None:
+    plans = make_plans(scenes, clips_per_scene, seed)
+    by_scene: dict[str, list[ClipPlan]] = {}
+    for plan in plans:
+        by_scene.setdefault(plan.scene.id, []).append(plan)
+    scenes_by_id = {plan.scene.id: plan.scene for plan in plans}
+
+    list(
+        BaseRenderer().render.map(
+            [
+                {"run": run, "scene_id": sid, "prompt": scene.prompt(), "seed": seed * 100_003 + index, "steps": steps}
+                for index, (sid, scene) in enumerate(sorted(scenes_by_id.items()))
+            ]
+        )
+    )
+    edit_jobs = []
+    for sid, scene_plans in sorted(by_scene.items()):
+        steps_ = edit_plan([state for plan in scene_plans for state in plan.states])
+        edit_jobs.append(
+            {
+                "run": run,
+                "scene_id": sid,
+                "seed": seed,
+                "steps": steps,
+                "edits": [
+                    {
+                        "key": state_key(step.state),
+                        "parent": state_key(step.parent),
+                        "instruction": step.instruction,
+                        "state": list(step.state),
+                    }
+                    for step in steps_
+                ],
+            }
+        )
+    rendered = sum(EditRenderer().render_scene.map(edit_jobs))
+
+    rejected: dict[str, list[str]] = {sid: [] for sid in by_scene}
+    if verify:
+        verify_jobs = [
+            {
+                "run": run,
+                "scene_id": sid,
+                "judge_model": judge_model,
+                "states": [("base", [])] + [(step["key"], step["state"]) for step in job["edits"]],
+            }
+            for sid, job in zip(sorted(by_scene), edit_jobs, strict=True)
+        ]
+        for sid, verdicts in zip(sorted(by_scene), verify_scene.map(verify_jobs), strict=True):
+            rejected[sid] = [key for key, verdict in verdicts.items() if not verdict["ok"]]
+    if any("base" in keys for keys in rejected.values()):
+        failed = [sid for sid, keys in rejected.items() if "base" in keys]
+        sys.stdout.write(f"scenes whose empty base failed the check, all their clips dropped: {failed}\n")
+
+    name = dataset or f"synth-{run}"
+    compose_jobs = [
+        {
+            "run": run,
+            "dataset": name,
+            "scene_id": sid,
+            "seed": seed,
+            "rejected": rejected[sid],
+            "plans": [_plan_job(plan) for plan in scene_plans],
+        }
+        for sid, scene_plans in sorted(by_scene.items())
+    ]
+    clips = [clip for batch in compose_scene.map(compose_jobs) for clip in batch]
+    counts = write_index.remote(name, clips)
+    dropped = len(plans) - len(clips)
+    sys.stdout.write(
+        json.dumps(
+            {
+                "dataset": f"/data/datasets/{name}",
+                "clips": counts,
+                "dropped_clips": dropped,
+                "edits_rendered": rendered,
+                "rejected_states": sum(len(keys) for keys in rejected.values()),
+            },
+            indent=1,
+        )
+        + "\n"
+    )

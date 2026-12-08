@@ -1,0 +1,63 @@
+# PorchEye on Gemma 4 26B-A4B: LoRA SFT on timestamped camera keyframes, one GPU (H200 or B200).
+# porcheye/train/modal_halo.py writes the dataset id over PORCHEYE_SFT_DATASET and runs
+#   python scripts/training/sft.py <that config>
+# The template is the branch's gemma4-chat.jinja (whitecircle/halo#433): it opens every trained model turn
+# with the closed thought channel the generation prompt writes. Serve and eval with the same file.
+
+# --- Model ---
+model_name_or_path: google/gemma-4-26B-A4B-it
+moe_balancing: none
+attn_implementation: sdpa             # global_head_dim 512: no flash kernel; Halo forces mem-efficient SDPA
+
+# --- Dataset ---
+dataset:
+- PORCHEYE_SFT_DATASET          # <hf user>/porcheye-sft, splits train and validation
+conversation_field: messages
+images_field: images
+max_length: 16384
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+num_train_epochs: 2.0
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 20
+seed: 42
+
+# --- PEFT ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_dropout: 0.05
+lora_target_modules: all-linear   # resolves Gemma4ClippableLinear to its inner linear, so the vision tower is adapted
+
+# --- Output ---
+output_dir: checkpoints/porcheye-gemma4-26b-a4b-lora
+save_strategy: steps
+save_steps: 200
+save_total_limit: 2
+save_only_model: true
+eval_strategy: steps
+eval_steps: 200
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: wandb
+run_name: porcheye-gemma4-26b-a4b-lora
+enable_efficiency_metrics: true
+
+# --- Data ---
+dataloader_num_workers: 4
+remove_unused_columns: false
+
+# --- Tokens & chat template ---
+chat_template: jinja-templates/gemma4/gemma4-chat.jinja
+force_chat_template: true
+assistant_message_template: "<|turn>model\n"
+pad_token: <pad>
