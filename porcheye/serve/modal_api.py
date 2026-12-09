@@ -49,7 +49,9 @@ image = (
     secrets=[modal.Secret.from_name("porcheye-demo"), modal.Secret.from_name("huggingface")],
     scaledown_window=300,
     timeout=900,
+    max_containers=1,  # one H100; requests made while it starts wait for it rather than starting more
 )
+@modal.concurrent(max_inputs=8)
 class Demo:
     @modal.enter()
     def start(self) -> None:
