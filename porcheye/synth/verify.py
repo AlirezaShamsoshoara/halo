@@ -30,7 +30,7 @@ def judge_prompt(expected: Sequence[str]) -> str:
         f"and packages, and no others:\n{listed}\n\n"
         'Reply with one JSON object: {"missing": [expected items you cannot see], '
         '"unexpected": [people, animals, vehicles or packages you see that are not listed], '
-        '"photorealistic": true or false}. Ignore the house, plants, furniture and weather.'
+        '"photorealistic": true or false}. Ignore the house, plants, furniture, weather and cars parked along the street.'
     )
 
 

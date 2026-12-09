@@ -81,8 +81,8 @@ class Scene:
         props = f" The view includes {' and '.join(extras)}." if extras else ""
         return (
             f"A realistic home security camera photo of the front porch of a {self.style}, {CAMERAS[self.camera]}, "
-            f"{light}, {self.weather}.{props} The porch and yard are empty: no people, animals, vehicles or packages. "
-            "Natural colors, slight lens distortion, the modest sharpness of a consumer camera, no text or timestamp overlay."
+            f"{light}, {self.weather}.{props} The porch, steps, walkway and yard are clear and uncluttered. "
+            "Natural colors, slight lens distortion, the modest sharpness of a consumer camera."
         )
 
 

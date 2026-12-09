@@ -25,7 +25,11 @@ from porcheye.synth.scenarios import ClipPlan, edit_plan, make_plans
 
 T2I_MODEL = "Qwen/Qwen-Image"
 EDIT_MODEL = "Qwen/Qwen-Image-Edit"
-NEGATIVE = "text, watermark, timestamp, cartoon, illustration, painting, blurry, deformed"
+# The empty base scene: diffusion prompts draw what they name, so what must be absent goes here, not in the prompt.
+NEGATIVE = (
+    "person, people, animal, dog, cat, bird, package, cardboard box, parcel, delivery, bag, car in the driveway, "
+    "security camera, text, watermark, timestamp, cartoon, illustration, painting, blurry, deformed"
+)
 WIDTH, HEIGHT = 1024, 768
 DATA = Path("/data")
 
@@ -38,6 +42,7 @@ gpu_image = (
     modal.Image.debian_slim(python_version="3.12")
     .pip_install(
         "torch",
+        "torchvision",  # Qwen-Image-Edit's processor loads the Qwen2-VL video processor, which needs it
         "diffusers>=0.35",
         "transformers",
         "accelerate",
