@@ -225,7 +225,7 @@ class VLLMBackend:
                     payload = json.load(response)
                 break
             except urllib.error.HTTPError as error:  # hosted APIs rate-limit and shed load; a client error is final
-                if error.code not in (429, 500, 502, 503, 504) or attempt == RETRIES:
+                if error.code not in (429, 500, 502, 503, 504, 529) or attempt == RETRIES:
                     raise RuntimeError(f"{self.url} answered {error.code}: {error.read()[:300]!r}") from None
                 time.sleep(float(error.headers.get("Retry-After") or 0) or 5 * (attempt + 1))
         usage = payload.get("usage") or {}
