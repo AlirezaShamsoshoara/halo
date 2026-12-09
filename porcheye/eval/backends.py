@@ -203,9 +203,9 @@ class VLLMBackend:
 
     def generate_many(self, conversations: list[Conversation], seed: int) -> list[Generation]:
         with ThreadPoolExecutor(max_workers=max(1, self.workers)) as pool:
-            return list(pool.map(lambda c: self._one(c, seed), conversations))
+            return list(pool.map(lambda c: self.generate(c, seed), conversations))
 
-    def _one(self, conversation: Conversation, seed: int) -> Generation:
+    def generate(self, conversation: Conversation, seed: int) -> Generation:
         body = {
             "model": self.model,
             "messages": wire_messages(conversation.messages, conversation.images),

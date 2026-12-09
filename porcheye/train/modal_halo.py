@@ -378,6 +378,28 @@ def sample_grpo(
     return stats
 
 
+@app.function(image=vllm_image, gpu="H100", volumes=VOLUMES, secrets=SECRETS, timeout=4 * 3600)
+def general_check(model: str, tag: str, count: int = 300) -> dict:
+    """MMStar and MMLU-Pro accuracy of `model` on a fixed draw, for the regression check."""
+    from porcheye.eval.backends import VLLMBackend  # noqa: PLC0415 - container-only
+    from porcheye.eval.general import run_general  # noqa: PLC0415
+
+    runs.reload()
+    server = _serve(model, "", 32768, gpus=1)
+    try:
+        report = run_general(VLLMBackend("http://localhost:8000/v1", "porcheye", 0.0, 1.0, 16, workers=32), count)
+    finally:
+        server.terminate()
+    out = RUNS / "evals" / tag / "general.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(report, indent=1))
+    runs.commit()
+    run = tracking.start_run("general-check", f"{tag}-general", {"model": model, "count": count})
+    run.summary.update(tracking.flat_scalars(report))
+    run.finish()
+    return report
+
+
 API_SECRETS = [*SECRETS, modal.Secret.from_name("nebius"), modal.Secret.from_name("openrouter")]
 API_BASES = {"nebius": "https://api.tokenfactory.nebius.com/v1", "openrouter": "https://openrouter.ai/api/v1"}
 API_KEYS = {"nebius": "NEBIUS_API_KEY", "openrouter": "OPENROUTER_API_KEY"}
@@ -548,3 +570,8 @@ def grpo_data(
         model, names, shares, groups, samples, temperature, question_share, repo, 0, forced_zooms
     )
     sys.stdout.write(json.dumps(stats, indent=1) + "\n")
+
+
+@app.local_entrypoint()
+def general(model: str, tag: str, count: int = 300) -> None:
+    sys.stdout.write(json.dumps(general_check.remote(model, tag, count), indent=1) + "\n")
