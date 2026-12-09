@@ -85,6 +85,7 @@ def capped(clips: list, cap: int, seed: int) -> list:
     timeout=6 * 3600,
     cpu=8,
     memory=32768,
+    nonpreemptible=True,  # a preempted push restarts from the top, which cost a full hour once
 )
 def build_and_push(
     sources: list[str],
