@@ -371,6 +371,16 @@ def evaluate_api(
     return json.loads((out_dir / f"{split}-seed0.json").read_text())["overall"]
 
 
+@app.function(image=api_image, volumes=VOLUMES, secrets=SECRETS, timeout=3600)
+def rescore_run(tag: str, dataset: str, split: str, seed: int, per_source: int, max_frames: int) -> dict:
+    """The saved predictions of an eval run, scored again on the hosted-comparison subset."""
+    from porcheye.eval.rescore import rescore  # noqa: PLC0415 - only this function needs the eval package
+
+    runs.reload()
+    predictions = RUNS / "evals" / tag / f"{split}-seed{seed}.predictions.jsonl"
+    return rescore(predictions, dataset, split, per_source or None, max_frames or None)
+
+
 @app.local_entrypoint()
 def train(
     config: str, dataset: str, run_name: str, gpu: str = "H100", hub_model_id: str = "", max_steps: int = 0
@@ -419,3 +429,9 @@ def evaluate_hosted(
         provider, model, dataset, tag, split, per_source, max_questions, workers, extra_body, max_new_tokens
     )
     sys.stdout.write(json.dumps({k: v for k, v in overall.items() if k != "per_type"}, indent=1) + "\n")
+
+
+@app.local_entrypoint()
+def rescore(tag: str, dataset: str, split: str = "test", seed: int = 0, per_source: int = 80) -> None:
+    report = rescore_run.remote(tag, dataset, split, seed, per_source, HOSTED_MAX_FRAMES)
+    sys.stdout.write(json.dumps({k: v for k, v in report["overall"].items() if k != "per_type"}, indent=1) + "\n")
