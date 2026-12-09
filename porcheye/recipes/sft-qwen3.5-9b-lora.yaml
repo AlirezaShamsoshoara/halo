@@ -53,6 +53,7 @@ eval_steps: 200
 logging_steps: 1
 logging_first_step: true
 report_to: wandb
+project_name: porcheye           # the W&B project every PorchEye job logs to
 run_name: porcheye-qwen3.5-9b-lora
 enable_efficiency_metrics: true
 
