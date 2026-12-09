@@ -400,6 +400,23 @@ def general_check(model: str, tag: str, count: int = 300) -> dict:
     return report
 
 
+@app.function(image=hopper, gpu="H100", volumes=VOLUMES, secrets=SECRETS, timeout=6 * 3600)
+def evaluate_in_halo_image(args: list[str], tag: str) -> dict:
+    """The submission's eval command as the judges run it: transformers in the public Halo image, no server."""
+    out = RUNS / "evals" / tag / "halo-image.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    command = [sys.executable, "-m", "porcheye.eval.run", "--backend", "transformers", *args, "--out", str(out)]
+    started = time.time()
+    if _run_logged(command, RUNS / "evals" / tag / "halo-image.log") != 0:
+        raise SystemExit(f"the eval failed; see evals/{tag}/halo-image.log on the porcheye-runs volume")
+    runs.commit()
+    report = json.loads(out.read_text())
+    return {
+        "wall_s": round(time.time() - started),
+        "overall": {k: v for k, v in report["overall"].items() if k != "per_type"},
+    }
+
+
 API_SECRETS = [*SECRETS, modal.Secret.from_name("nebius"), modal.Secret.from_name("openrouter")]
 API_BASES = {"nebius": "https://api.tokenfactory.nebius.com/v1", "openrouter": "https://openrouter.ai/api/v1"}
 API_KEYS = {"nebius": "NEBIUS_API_KEY", "openrouter": "OPENROUTER_API_KEY"}
@@ -575,3 +592,9 @@ def grpo_data(
 @app.local_entrypoint()
 def general(model: str, tag: str, count: int = 300) -> None:
     sys.stdout.write(json.dumps(general_check.remote(model, tag, count), indent=1) + "\n")
+
+
+@app.local_entrypoint()
+def evaluate_judges_way(tag: str, args: str) -> None:
+    """`args` are the eval command's flags after `--backend transformers`, e.g. "--model ... --dataset ..."."""
+    sys.stdout.write(json.dumps(evaluate_in_halo_image.remote(args.split(), tag), indent=1) + "\n")
