@@ -315,7 +315,16 @@ api_image = (
 
 @app.function(image=api_image, volumes=VOLUMES, secrets=API_SECRETS, timeout=8 * 3600)
 def evaluate_api(
-    provider: str, model: str, dataset: str, tag: str, split: str, per_source: int, max_questions: int, workers: int
+    provider: str,
+    model: str,
+    dataset: str,
+    tag: str,
+    split: str,
+    per_source: int,
+    max_questions: int,
+    workers: int,
+    extra_body: str,
+    max_new_tokens: int,
 ) -> dict:
     """Score a hosted model (Nebius Token Factory or OpenRouter) with the same eval command, one seed."""
     out_dir = RUNS / "evals" / tag
@@ -351,6 +360,9 @@ def evaluate_api(
     ]
     if per_source:
         command += ["--per-source", str(per_source)]
+    if extra_body:
+        command += ["--extra-body", extra_body]
+    command += ["--max-new-tokens", str(max_new_tokens)]
     code = subprocess.run(command, check=False).returncode
     runs.commit()
     if code != 0:
@@ -399,6 +411,10 @@ def evaluate_hosted(
     per_source: int = 80,
     max_questions: int = 0,
     workers: int = 4,
+    extra_body: str = "",
+    max_new_tokens: int = 768,
 ) -> None:
-    overall = evaluate_api.remote(provider, model, dataset, tag, split, per_source, max_questions, workers)
+    overall = evaluate_api.remote(
+        provider, model, dataset, tag, split, per_source, max_questions, workers, extra_body, max_new_tokens
+    )
     sys.stdout.write(json.dumps({k: v for k, v in overall.items() if k != "per_type"}, indent=1) + "\n")

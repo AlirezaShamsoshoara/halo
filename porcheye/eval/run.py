@@ -44,7 +44,14 @@ def build_backend(args: argparse.Namespace) -> Backend:
     if args.backend == "vllm":
         api_key = os.environ[args.api_key_env] if args.api_key_env else None
         return VLLMBackend(
-            args.base_url, args.model, args.temperature, args.top_p, args.max_new_tokens, args.workers, api_key=api_key
+            args.base_url,
+            args.model,
+            args.temperature,
+            args.top_p,
+            args.max_new_tokens,
+            args.workers,
+            api_key=api_key,
+            extra_body=json.loads(args.extra_body) if args.extra_body else None,
         )
     return TransformersBackend(
         args.model,
@@ -232,6 +239,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--base-url", default="http://localhost:8000/v1", help="OpenAI-compatible endpoint for --backend vllm"
     )
     parser.add_argument("--api-key-env", help="environment variable that holds the API key of a hosted endpoint")
+    parser.add_argument("--extra-body", help="JSON merged into each request, e.g. a hosted API's reasoning switch")
     parser.add_argument("--temperature", type=float, default=0.6)
     parser.add_argument("--top-p", type=float, default=0.95)
     parser.add_argument("--max-new-tokens", type=int, default=768)

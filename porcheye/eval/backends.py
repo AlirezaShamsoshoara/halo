@@ -190,8 +190,10 @@ class VLLMBackend:
         workers: int = 32,
         timeout_s: float = 300,
         api_key: str | None = None,
+        extra_body: dict[str, Any] | None = None,
     ) -> None:
         self.url = base_url.rstrip("/") + "/chat/completions"
+        self.extra_body = extra_body or {}
         self.headers = {"Content-Type": "application/json"}
         if api_key:
             self.headers["Authorization"] = f"Bearer {api_key}"
@@ -214,6 +216,7 @@ class VLLMBackend:
         }
         if not self.hosted:
             body["chat_template_kwargs"] = {"enable_thinking": False}  # a vLLM extension that hosted APIs may refuse
+        body |= self.extra_body
         request = urllib.request.Request(self.url, data=json.dumps(body).encode(), headers=self.headers)
         started = time.perf_counter()
         for attempt in range(RETRIES + 1):
