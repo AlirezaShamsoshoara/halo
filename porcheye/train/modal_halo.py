@@ -24,12 +24,14 @@ from pathlib import Path
 import modal
 
 from porcheye import tracking
+from porcheye.zoom import MAX_ZOOMS
 
 REPO = Path(__file__).resolve().parents[2]
 REMOTE_REPO = "/repo"
 RUNS = Path("/mnt/halo")
 IGNORE = [".git", "**/.git", "checkpoints", ".venvs", ".cache", "**/__pycache__", "**/*.log", "halo_runs"]
 HALO_VERSION = "1.3.0"
+MAX_FRAMES = 16  # keyframes per clip, the most any source plans
 SECRETS = [modal.Secret.from_name("huggingface"), modal.Secret.from_name("wandb")]
 
 app = modal.App("porcheye-halo")
@@ -194,7 +196,7 @@ def _serve(model: str, chat_template: str, max_model_len: int, gpus: int) -> sub
         "--max-model-len",
         str(max_model_len),
         "--limit-mm-per-prompt",
-        json.dumps({"image": 16}),
+        json.dumps({"image": MAX_FRAMES + MAX_ZOOMS}),
         "--gpu-memory-utilization",
         "0.9",
         "--tensor-parallel-size",
