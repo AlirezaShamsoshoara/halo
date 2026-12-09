@@ -22,6 +22,7 @@ import modal
 from porcheye.dataset import write_splits
 from porcheye.schema import Clip
 from porcheye.synth.scenarios import ClipPlan, edit_plan, make_plans
+from porcheye.synth.verify import DEFAULT_JUDGE
 
 T2I_MODEL = "Qwen/Qwen-Image"
 EDIT_MODEL = "Qwen/Qwen-Image-Edit"
@@ -162,29 +163,31 @@ class EditRenderer:
     image=cpu_image,
     volumes={"/data": volume},
     secrets=[modal.Secret.from_name("openrouter")],
-    timeout=3600,
-    max_containers=16,
+    timeout=4 * 3600,
+    max_containers=2,  # the judge's rate limit, not CPU, sets the pace
 )
 def verify_scene(job: dict) -> dict[str, dict]:
     """Judge every rendered state (and the empty base) of a scene; verdicts are cached next to the images."""
     from PIL import Image  # noqa: PLC0415
 
     from porcheye.keyframes import to_jpeg  # noqa: PLC0415
-    from porcheye.synth.verify import judge_image  # noqa: PLC0415
+    from porcheye.synth.verify import JUDGE_REVISION, judge_image  # noqa: PLC0415
 
     volume.reload()
     scene_dir = _scene_dir(job["run"], job["scene_id"])
-    cache = scene_dir / "verdicts.json"
+    cache = scene_dir / f"verdicts-r{JUDGE_REVISION}-{job['judge_model'].replace('/', '_')}.json"
     verdicts = json.loads(cache.read_text()) if cache.exists() else {}
     for key, state in job["states"]:
         if key in verdicts:
             continue
         path = scene_dir / "base.png" if key == "base" else scene_dir / "states" / f"{key}.png"
+        if not path.exists():
+            continue  # its edit failed; compose skips the clips that need it
         verdict = judge_image(to_jpeg(Image.open(path), max_side=768), state, model=job["judge_model"])
         verdicts[key] = asdict(verdict)
-    cache.write_text(json.dumps(verdicts, indent=1))
-    volume.commit()
-    return verdicts
+        cache.write_text(json.dumps(verdicts, indent=1))
+        volume.commit()
+    return {key: verdicts[key] for key, _ in job["states"] if key in verdicts}
 
 
 @app.function(image=cpu_image, volumes={"/data": volume}, timeout=3600, max_containers=16)
@@ -273,14 +276,26 @@ def render_dataset(
         by_scene.setdefault(plan.scene.id, []).append(plan)
     scenes_by_id = {plan.scene.id: plan.scene for plan in plans}
 
-    list(
-        BaseRenderer().render.map(
-            [
-                {"run": run, "scene_id": sid, "prompt": scene.prompt(), "seed": seed * 100_003 + index, "steps": steps}
-                for index, (sid, scene) in enumerate(sorted(scenes_by_id.items()))
-            ]
-        )
-    )
+    volume.reload()
+    base_jobs = [
+        {"run": run, "scene_id": sid, "prompt": scene.prompt(), "seed": seed * 100_003 + index, "steps": steps}
+        for index, (sid, scene) in enumerate(sorted(scenes_by_id.items()))
+    ]
+    missing_bases = [job for job in base_jobs if not (_scene_dir(run, job["scene_id"]) / "base.png").exists()]
+    if missing_bases:
+        list(BaseRenderer().render.map(missing_bases))
+    failed_bases: list[str] = []
+    if verify:  # an empty base that is not empty spoils every frame of its scene: drop it before any edit
+        base_checks = [
+            {"run": run, "scene_id": sid, "judge_model": judge_model, "states": [("base", [])]} for sid in by_scene
+        ]
+        for sid, verdicts in zip(
+            sorted(by_scene), verify_scene.map(sorted(base_checks, key=lambda j: j["scene_id"])), strict=True
+        ):
+            if not verdicts.get("base", {}).get("ok"):
+                failed_bases.append(sid)
+        for sid in failed_bases:
+            del by_scene[sid]
     edit_jobs = []
     for sid, scene_plans in sorted(by_scene.items()):
         steps_ = edit_plan([state for plan in scene_plans for state in plan.states])
@@ -301,7 +316,15 @@ def render_dataset(
                 ],
             }
         )
-    rendered = sum(EditRenderer().render_scene.map(edit_jobs))
+    volume.reload()
+    pending = [
+        job
+        for job in edit_jobs
+        if any(
+            not (_scene_dir(run, job["scene_id"]) / "states" / f"{edit['key']}.png").exists() for edit in job["edits"]
+        )
+    ]
+    rendered = sum(EditRenderer().render_scene.map(pending)) if pending else 0
 
     rejected: dict[str, list[str]] = {sid: [] for sid in by_scene}
     if verify:
@@ -316,7 +339,6 @@ def render_dataset(
         ]
         for sid, verdicts in zip(sorted(by_scene), verify_scene.map(verify_jobs), strict=True):
             rejected[sid] = [key for key, verdict in verdicts.items() if not verdict["ok"]]
-    failed_bases = [sid for sid, keys in rejected.items() if "base" in keys]
 
     name = dataset or f"synth-{run}"
     compose_jobs = [
@@ -338,6 +360,7 @@ def render_dataset(
         "dataset": f"/data/datasets/{name}",
         "clips": counts,
         "dropped_clips": len(plans) - len(clips),
+        "scenes": len(scenes_by_id),
         "edits_rendered": rendered,
         "rejected_states": sum(len(keys) for keys in rejected.values()),
         "scenes_whose_empty_base_failed": failed_bases,
@@ -351,7 +374,7 @@ def main(
     seed: int = 0,
     run: str = "dev",
     steps: int = 30,
-    judge_model: str = "google/gemini-2.5-flash",
+    judge_model: str = DEFAULT_JUDGE,
     verify: bool = True,
     dataset: str = "",
 ) -> None:

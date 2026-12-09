@@ -25,6 +25,10 @@ def test_parse_verdict():
     assert parse_verdict('{"missing": [], "unexpected": ["a cat"]}').unexpected == ("a cat",)
     assert not parse_verdict('{"missing": [], "unexpected": [], "photorealistic": false}').ok
     assert not parse_verdict("looks fine to me").ok
+    misplaced = parse_verdict(
+        '{"missing": [], "misplaced": ["a person walking past on the sidewalk"], "unexpected": []}'
+    )
+    assert not misplaced.ok and misplaced.misplaced == ("a person walking past on the sidewalk",)
 
 
 def test_judge_prompt_lists_expected_items_or_says_empty():
