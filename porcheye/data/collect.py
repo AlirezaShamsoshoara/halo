@@ -43,6 +43,9 @@ logger = logging.getLogger(__name__)
 
 app = modal.App("porcheye-collect")
 volume = modal.Volume.from_name("porcheye-data", create_if_missing=True, version=2)
+hf_cache = modal.Volume.from_name(
+    "porcheye-hf", create_if_missing=True, version=2
+)  # never reloaded: open cache logs block a reload
 image = (
     modal.Image.debian_slim(python_version="3.12")
     .apt_install("ffmpeg", "git")
@@ -52,7 +55,7 @@ image = (
 detector_image = (
     modal.Image.debian_slim(python_version="3.12")
     .pip_install("torch", "transformers>=4.50", "pillow", "numpy", "scipy", "pyyaml", "huggingface_hub[hf_transfer]")
-    .env({"HF_HUB_ENABLE_HF_TRANSFER": "1", "HF_HOME": "/data/hf"})
+    .env({"HF_HUB_ENABLE_HF_TRANSFER": "1", "HF_HOME": "/hf"})
     .add_local_python_source("porcheye")
 )
 
@@ -196,7 +199,7 @@ def normalize_object(obj: dict, width: int, height: int) -> dict:
     return {key: value for key, value in obj.items() if key != "box_px"} | {"box": box}
 
 
-@app.cls(image=detector_image, gpu="L4", volumes={"/data": volume}, timeout=3600, max_containers=4)
+@app.cls(image=detector_image, gpu="L4", volumes={"/data": volume, "/hf": hf_cache}, timeout=3600, max_containers=4)
 class PeopleDetector:
     """Retimes video clips' arrivals and departures from the people a detector sees in each keyframe."""
 

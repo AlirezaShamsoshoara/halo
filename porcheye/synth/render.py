@@ -31,6 +31,9 @@ DATA = Path("/data")
 
 app = modal.App("porcheye-synth")
 volume = modal.Volume.from_name("porcheye-data", create_if_missing=True, version=2)
+hf_cache = modal.Volume.from_name(
+    "porcheye-hf", create_if_missing=True, version=2
+)  # never reloaded: open cache logs block a reload
 gpu_image = (
     modal.Image.debian_slim(python_version="3.12")
     .pip_install(
@@ -44,7 +47,7 @@ gpu_image = (
         "scipy",
         "huggingface_hub[hf_transfer]",
     )
-    .env({"HF_HUB_ENABLE_HF_TRANSFER": "1", "HF_HOME": "/data/hf"})
+    .env({"HF_HUB_ENABLE_HF_TRANSFER": "1", "HF_HOME": "/hf"})
     .add_local_python_source("porcheye")
 )
 cpu_image = (
@@ -65,7 +68,7 @@ def _scene_dir(run: str, scene_id: str) -> Path:
 @app.cls(
     gpu="H100",
     image=gpu_image,
-    volumes={"/data": volume},
+    volumes={"/data": volume, "/hf": hf_cache},
     secrets=[modal.Secret.from_name("huggingface")],
     timeout=4 * 3600,
     max_containers=4,
@@ -103,7 +106,7 @@ class BaseRenderer:
 @app.cls(
     gpu="H100",
     image=gpu_image,
-    volumes={"/data": volume},
+    volumes={"/data": volume, "/hf": hf_cache},
     secrets=[modal.Secret.from_name("huggingface")],
     timeout=6 * 3600,
     max_containers=8,
