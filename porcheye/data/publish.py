@@ -163,7 +163,7 @@ def build_and_push(
     eval_counts = {"val": len(val), "test": len(test)}
     (staging / "README.md").write_text(_card("eval set", eval_counts, clip_sources))
     api.create_repo(eval_repo, repo_type="dataset", private=True, exist_ok=True)
-    api.upload_large_folder(repo_id=eval_repo, repo_type="dataset", folder_path=str(staging))
+    api.upload_folder(repo_id=eval_repo, repo_type="dataset", folder_path=str(staging), commit_message="Eval set")
     return {
         "sft": counts,
         "eval": eval_counts,
