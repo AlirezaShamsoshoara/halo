@@ -1,6 +1,6 @@
 from PIL import Image, ImageDraw
 
-from porcheye.synth.boxes import diff_box, state_objects
+from porcheye.synth.boxes import diff_box, moved_objects, state_objects
 
 
 def _scene():
@@ -27,3 +27,15 @@ def test_state_objects_walk_the_edit_chain_back_to_the_base():
     ]
     assert state_objects(("cat",), parents, boxes) == []
     assert state_objects((), parents, boxes) == []
+
+
+def test_moved_objects_flags_a_kept_object_the_edit_redrew():
+    parent = _scene()
+    ImageDraw.Draw(parent).rectangle((100, 320, 160, 380), fill=(200, 150, 60))
+    kept = [{"label": "box", "box": [156, 666, 250, 792]}]
+    added_elsewhere = parent.copy()
+    ImageDraw.Draw(added_elsewhere).rectangle((450, 200, 520, 400), fill=(30, 30, 200))
+    assert moved_objects(added_elsewhere, parent, kept) == []
+    box_moved = _scene()
+    ImageDraw.Draw(box_moved).rectangle((400, 320, 460, 380), fill=(200, 150, 60))
+    assert moved_objects(box_moved, parent, kept) == ["box"]

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import random
 import sys
 from dataclasses import asdict
@@ -26,7 +27,26 @@ from porcheye.synth.scenarios import ClipPlan, edit_plan, make_plans
 from porcheye.synth.verify import DEFAULT_JUDGE
 
 T2I_MODEL = "Qwen/Qwen-Image"
-EDIT_MODEL = "Qwen/Qwen-Image-Edit"
+EDIT_MODEL = "Qwen/Qwen-Image-Edit-2511"
+EDIT_LORA = ("lightx2v/Qwen-Image-Edit-2511-Lightning", "Qwen-Image-Edit-2511-Lightning-8steps-V1.0-bf16.safetensors")
+EDIT_STEPS = 8  # the step count the Lightning adapter was distilled for
+# The scheduler the Lightning adapters were distilled with (lightx2v's model card).
+LIGHTNING_SCHEDULER = {
+    "base_image_seq_len": 256,
+    "base_shift": math.log(3),
+    "invert_sigmas": False,
+    "max_image_seq_len": 8192,
+    "max_shift": math.log(3),
+    "num_train_timesteps": 1000,
+    "shift": 1.0,
+    "shift_terminal": None,
+    "stochastic_sampling": False,
+    "time_shift_type": "exponential",
+    "use_beta_sigmas": False,
+    "use_dynamic_shifting": True,
+    "use_exponential_sigmas": False,
+    "use_karras_sigmas": False,
+}
 # The empty base scene: diffusion prompts draw what they name, so what must be absent goes here, not in the prompt.
 NEGATIVE = (
     "person, people, animal, dog, cat, bird, package, cardboard box, parcel, delivery, bag, car in the driveway, "
@@ -45,7 +65,8 @@ gpu_image = (
     .pip_install(
         "torch",
         "torchvision",  # Qwen-Image-Edit's processor loads the Qwen2-VL video processor, which needs it
-        "diffusers>=0.35",
+        "diffusers>=0.36",
+        "peft",
         "transformers",
         "accelerate",
         "safetensors",
@@ -122,10 +143,16 @@ class EditRenderer:
     @modal.enter()
     def load(self) -> None:
         import torch  # noqa: PLC0415 - container-only
-        from diffusers import QwenImageEditPipeline  # noqa: PLC0415
+        from diffusers import FlowMatchEulerDiscreteScheduler, QwenImageEditPlusPipeline  # noqa: PLC0415
 
         self.torch = torch
-        self.pipe = QwenImageEditPipeline.from_pretrained(EDIT_MODEL, torch_dtype=torch.bfloat16).to("cuda")
+        scheduler = FlowMatchEulerDiscreteScheduler.from_config(LIGHTNING_SCHEDULER)
+        self.pipe = QwenImageEditPlusPipeline.from_pretrained(
+            EDIT_MODEL, scheduler=scheduler, torch_dtype=torch.bfloat16
+        )
+        self.pipe.load_lora_weights(EDIT_LORA[0], weight_name=EDIT_LORA[1])
+        self.pipe.fuse_lora()
+        self.pipe.to("cuda")
 
     @modal.method()
     def render_scene(self, job: dict) -> int:
@@ -146,11 +173,12 @@ class EditRenderer:
             )
             generator = self.torch.Generator(device="cuda").manual_seed(job["seed"] + rendered)
             image = self.pipe(
-                image=Image.open(parent_path).convert("RGB"),
+                image=[Image.open(parent_path).convert("RGB")],
                 prompt=step["instruction"],
                 negative_prompt=" ",
-                num_inference_steps=job["steps"],
-                true_cfg_scale=4.0,
+                num_inference_steps=EDIT_STEPS,
+                true_cfg_scale=1.0,
+                guidance_scale=1.0,
                 generator=generator,
             ).images[0]
             image.resize(base.size).save(out)
@@ -198,7 +226,7 @@ def compose_scene(job: dict) -> list[dict]:
 
     from porcheye.keyframes import to_jpeg  # noqa: PLC0415
     from porcheye.schema import Clip, Event, Frame, Question  # noqa: PLC0415
-    from porcheye.synth.boxes import diff_box, state_objects  # noqa: PLC0415
+    from porcheye.synth.boxes import diff_box, moved_objects, state_objects  # noqa: PLC0415
     from porcheye.synth.photometric import infrared, jitter  # noqa: PLC0415
 
     volume.reload()
@@ -212,12 +240,19 @@ def compose_scene(job: dict) -> list[dict]:
     parents: dict[tuple[str, ...], tuple[str, ...]] = {(): ()}
     boxes: dict[tuple[str, ...], list[int] | None] = {}
     key_of = {tuple(step["state"]): step["key"] for step in job["edits"]}
+    moved: set[str] = set()  # states whose edit redrew what it should have kept, and every state built on them
     for step in job["edits"]:
         state, parent = tuple(step["state"]), next((s for s, k in key_of.items() if k == step["parent"]), ())
         parents[state] = parent
-        if step["key"] not in rejected and rendered(step["key"]).exists():
+        if step["parent"] in moved:
+            moved.add(step["key"])
+        elif step["key"] not in rejected and rendered(step["key"]).exists():
             with Image.open(rendered(step["key"])) as edited, Image.open(rendered(step["parent"])) as before:
                 boxes[state] = diff_box(edited, before)
+                kept = [obj for obj in state_objects(parent, parents, boxes) if obj["label"] in state]
+                if moved_objects(edited, before, kept):
+                    moved.add(step["key"])
+    rejected |= moved
     clips = []
     for plan in job["plans"]:
         if rejected & set(plan["state_keys"]):

@@ -65,7 +65,10 @@ blackwell = _train_image("blackwell")
 vllm_image = (
     modal.Image.from_registry(f"public.ecr.aws/whitecircle/halo:vllm-0.32.0-{HALO_VERSION}")
     .entrypoint([])
-    .run_commands(f"python3 -m pip install --no-cache-dir 'modal=={modal.__version__}' scipy wandb")
+    .run_commands(
+        'ln -sf "$(command -v python3)" /usr/local/bin/python',  # Modal finds the image's Python as `python`
+        f"python3 -m pip install --no-cache-dir 'modal=={modal.__version__}' scipy wandb",
+    )
     .env({"VLLM_SERVER_DEV_MODE": "0", "HF_HOME": f"{RUNS}/hf", "WANDB_PROJECT": "porcheye"})
     .add_local_dir(REPO, REMOTE_REPO, ignore=IGNORE)
     .add_local_python_source("porcheye")

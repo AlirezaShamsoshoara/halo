@@ -29,9 +29,9 @@ STYLES = (
     "desert adobe house",
 )
 CAMERAS = {
-    "doorbell": "seen from a video doorbell beside the front door, a wide-angle fisheye view out over the porch, steps and walkway",
-    "corner": "seen from a security camera mounted high on a porch corner, looking down at the front door, doormat and steps",
-    "garage": "seen from a camera above the garage, looking down the driveway toward the walkway and the porch",
+    "doorbell": "a wide-angle fisheye view from beside the front door at chest height, out over the porch, steps and walkway",
+    "corner": "a high view from a porch corner, looking down at the front door, doormat and steps",
+    "garage": "a high view from above the garage, looking down the driveway toward the walkway and the porch",
 }
 TIMES_OF_DAY = {"morning": (7, 10), "midday": (11, 13), "afternoon": (14, 17), "dusk": (17, 19), "night": (21, 23)}
 WEATHER = ("clear", "overcast", "light rain", "fresh snow on the ground")
@@ -80,7 +80,7 @@ class Scene:
             extras.append("a driveway beside the walkway")
         props = f" The view includes {' and '.join(extras)}." if extras else ""
         return (
-            f"A realistic home security camera photo of the front porch of a {self.style}, {CAMERAS[self.camera]}, "
+            f"A realistic wide-angle photo of the front porch of a {self.style}, {CAMERAS[self.camera]}, "
             f"{light}, {self.weather}.{props} The porch, steps, walkway and yard are clear and uncluttered. "
             "Natural colors, slight lens distortion, the modest sharpness of a consumer camera."
         )
@@ -415,7 +415,7 @@ class EditStep:
 
 def edit_instruction(added: Sequence[str]) -> str:
     return (
-        "Edit this home security camera image. Add " + "; add ".join(added) + ". "
+        "Edit this photo. Add " + "; add ".join(added) + ". "
         "Keep the camera angle, framing, lighting, weather, house and everything else exactly the same."
     )
 
