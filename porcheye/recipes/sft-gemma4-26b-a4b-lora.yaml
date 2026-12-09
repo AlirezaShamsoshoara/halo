@@ -1,5 +1,5 @@
 # PorchEye on Gemma 4 26B-A4B: LoRA SFT on timestamped camera keyframes, one GPU (H200 or B200).
-# porcheye/train/modal_halo.py writes the dataset id over PORCHEYE_SFT_DATASET and runs
+# porcheye/train/modal_halo.py writes the dataset id over PORCHEYE_DATASET and runs
 #   python scripts/training/sft.py <that config>
 # The template is the branch's gemma4-chat.jinja (whitecircle/halo#433): it opens every trained model turn
 # with the closed thought channel the generation prompt writes. Serve and eval with the same file.
@@ -11,7 +11,7 @@ attn_implementation: sdpa             # global_head_dim 512: no flash kernel; Ha
 
 # --- Dataset ---
 dataset:
-- PORCHEYE_SFT_DATASET          # <hf user>/porcheye-sft, splits train and validation
+- PORCHEYE_DATASET          # <hf user>/porcheye-sft, splits train and validation
 conversation_field: messages
 images_field: images
 max_length: 16384

@@ -1,0 +1,73 @@
+# PorchEye on Qwen3.5-9B: offline GRPO (LoRA) on top of the merged SFT model, one GPU.
+# Groups come from `modal run porcheye/train/modal_halo.py::grpo_data`: the SFT model's sampled replies to training
+# rows, each scored by porcheye/rewards.py (event F1 with timing and species credit, answers graded, zooms charged).
+# porcheye/train/modal_halo.py writes the dataset id over PORCHEYE_DATASET; the merged SFT model comes in as
+#   --overrides "--model_name_or_path=/mnt/halo/merged/<sft run>"
+
+# --- Model ---
+model_name_or_path: Qwen/Qwen3.5-9B   # replaced by the merged SFT model at launch
+attn_implementation: flash_attention_2
+
+# --- Dataset ---
+dataset:
+- PORCHEYE_DATASET          # <hf user>/porcheye-grpo: prompt, images, completions, rewards
+images_field: images
+test_size: 0.05
+
+# --- Image budget ---
+max_pixels: 589824
+max_prompt_length: 16384             # counts the image tokens; a longer group is dropped, not cut
+max_completion_length: 768
+
+# --- Offline GRPO ---
+loss_type: dapo
+advantage_method: quantile_norm
+drop_degenerate_groups: true         # a group whose replies all scored alike teaches nothing
+kl_beta: 0.0
+initial_min_log_prob: -0.5
+generate_eval_examples: false        # the generation prompts are text-only; image runs refuse them
+
+# --- Training ---
+per_device_train_batch_size: 1       # image runs take one row per batch
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+num_train_epochs: 1.0
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 2.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 10
+seed: 42
+
+# --- PEFT ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.0
+lora_target_modules: all-linear
+
+# --- Output ---
+output_dir: checkpoints/porcheye-qwen3.5-9b-grpo
+save_strategy: steps
+save_steps: 100
+save_total_limit: 3
+save_only_model: true
+eval_strategy: steps
+eval_steps: 100
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: wandb
+project_name: porcheye
+enable_efficiency_metrics: true
+
+# --- Data ---
+dataloader_num_workers: 4
+remove_unused_columns: false
+dataloader_drop_last: true
+
+# --- Tokens ---
+pad_token: <|endoftext|>
+eos_token: <|im_end|>

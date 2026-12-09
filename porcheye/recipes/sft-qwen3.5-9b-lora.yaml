@@ -1,5 +1,5 @@
 # PorchEye on Qwen3.5-9B: LoRA SFT (language model and vision tower) on timestamped camera keyframes.
-# One GPU (H100 or B200). porcheye/train/modal_halo.py writes the dataset id over PORCHEYE_SFT_DATASET and runs
+# One GPU (H100 or B200). porcheye/train/modal_halo.py writes the dataset id over PORCHEYE_DATASET and runs
 #   python scripts/training/sft.py <that config>
 # Rows: messages (JSON text: user turn of [HH:MM:SS] stamps and image placeholders, then the instruction;
 # assistant turn the JSON event log) and images (one per placeholder, in order).
@@ -10,7 +10,7 @@ attn_implementation: flash_attention_2
 
 # --- Dataset ---
 dataset:
-- PORCHEYE_SFT_DATASET          # <hf user>/porcheye-sft, splits train and validation
+- PORCHEYE_DATASET          # <hf user>/porcheye-sft, splits train and validation
 conversation_field: messages
 images_field: images
 

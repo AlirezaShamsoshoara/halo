@@ -68,7 +68,7 @@ vllm_image = (
     .entrypoint([])
     .run_commands(
         'ln -sf "$(command -v python3)" /usr/local/bin/python',  # Modal finds the image's Python as `python`
-        f"python3 -m pip install --no-cache-dir 'modal=={modal.__version__}' scipy wandb",
+        f"python3 -m pip install --no-cache-dir 'modal=={modal.__version__}' scipy wandb datasets",
     )
     .env({"VLLM_SERVER_DEV_MODE": "0", "HF_HOME": f"{RUNS}/hf", "WANDB_PROJECT": "porcheye"})
     .add_local_dir(REPO, REMOTE_REPO, ignore=IGNORE)
@@ -104,18 +104,23 @@ def _push(folder: Path, repo_id: str, ignore: list[str]) -> None:
     )
 
 
-def _train(config: str, dataset: str, run_name: str, hub_model_id: str, max_steps: int, extra: list[str]) -> int:
+SCRIPTS = {"sft": "scripts/training/sft.py", "grpo-offline": "scripts/training/grpo/offline.py"}
+
+
+def _train(
+    config: str, dataset: str, run_name: str, hub_model_id: str, max_steps: int, extra: list[str], script: str = "sft"
+) -> int:
     for sub in ("hf/datasets", "tmp", "configs", "checkpoints", "logs"):
         (RUNS / sub).mkdir(parents=True, exist_ok=True)
     text = (Path(REMOTE_REPO) / config).read_text()
-    if "PORCHEYE_SFT_DATASET" not in text:
-        raise SystemExit(f"{config} has no PORCHEYE_SFT_DATASET placeholder to fill")
+    if "PORCHEYE_DATASET" not in text:
+        raise SystemExit(f"{config} has no PORCHEYE_DATASET placeholder to fill")
     resolved = RUNS / "configs" / f"{run_name}.yaml"
-    resolved.write_text(text.replace("PORCHEYE_SFT_DATASET", dataset))
+    resolved.write_text(text.replace("PORCHEYE_DATASET", dataset))
     output = RUNS / "checkpoints" / run_name
     command = [
         sys.executable,
-        "scripts/training/sft.py",
+        SCRIPTS[script],
         str(resolved),
         f"--output_dir={output}",
         f"--run_name={run_name}",
@@ -142,8 +147,9 @@ def train_h100(
     hub_model_id: str = "",
     max_steps: int = 0,
     extra: list[str] | None = None,
+    script: str = "sft",
 ) -> int:
-    return _train(config, dataset, run_name, hub_model_id, max_steps, extra or [])
+    return _train(config, dataset, run_name, hub_model_id, max_steps, extra or [], script)
 
 
 @app.function(image=hopper, gpu="H200", volumes=VOLUMES, secrets=SECRETS, timeout=24 * 3600)
@@ -154,8 +160,9 @@ def train_h200(
     hub_model_id: str = "",
     max_steps: int = 0,
     extra: list[str] | None = None,
+    script: str = "sft",
 ) -> int:
-    return _train(config, dataset, run_name, hub_model_id, max_steps, extra or [])
+    return _train(config, dataset, run_name, hub_model_id, max_steps, extra or [], script)
 
 
 @app.function(image=blackwell, gpu="B200", volumes=VOLUMES, secrets=SECRETS, timeout=24 * 3600)
@@ -166,19 +173,22 @@ def train_b200(
     hub_model_id: str = "",
     max_steps: int = 0,
     extra: list[str] | None = None,
+    script: str = "sft",
 ) -> int:
-    return _train(config, dataset, run_name, hub_model_id, max_steps, extra or [])
+    return _train(config, dataset, run_name, hub_model_id, max_steps, extra or [], script)
 
 
 @app.function(image=hopper, cpu=16, memory=196_608, volumes=VOLUMES, secrets=SECRETS, timeout=6 * 3600)
-def merge_run(run_name: str, hub_model_id: str = "") -> str:
-    """Fold a run's LoRA adapter into its base, so vLLM serves the vision tower's adapters too."""
+def merge_run(run_name: str, hub_model_id: str = "", checkpoint: str = "") -> str:
+    """Fold a run's LoRA adapter (its final one, or `checkpoint`, e.g. checkpoint-460) into the base it trained
+    on, so vLLM serves the vision tower's adapters too. Writes merged/<run>[-<checkpoint>] on the runs volume."""
     runs.reload()
-    merged = RUNS / "merged" / run_name
+    adapter = RUNS / "checkpoints" / run_name / checkpoint if checkpoint else RUNS / "checkpoints" / run_name
+    merged = RUNS / "merged" / (f"{run_name}-{checkpoint}" if checkpoint else run_name)
     command = [
         sys.executable,
         "scripts/after_training/merge_peft_adapters.py",
-        f"--adapter_dir={RUNS / 'checkpoints' / run_name}",
+        f"--adapter_dir={adapter}",
         f"--output_dir={merged}",
     ]
     if _run_logged(command, RUNS / "logs" / f"{run_name}.merge.log") != 0:
@@ -303,6 +313,70 @@ def evaluate_vllm(
     return summary
 
 
+@app.function(image=vllm_image, gpu="H100", volumes=VOLUMES, secrets=SECRETS, timeout=12 * 3600)
+def sample_grpo(
+    model: str,
+    datasets: list[str],
+    weights: list[float],
+    groups: int,
+    samples: int,
+    temperature: float,
+    question_share: float,
+    repo: str,
+    seed: int = 0,
+) -> dict:
+    """Serve `model`, sample `samples` replies to `groups` training rows and push them as offline GRPO groups."""
+    from datasets import Dataset, Features, Image, Sequence, Value  # noqa: PLC0415 - container-only
+
+    from porcheye.dataset import load_clips  # noqa: PLC0415
+    from porcheye.eval.backends import VLLMBackend  # noqa: PLC0415
+    from porcheye.train.grpo_data import group_stats, sample_groups, select_rows  # noqa: PLC0415
+
+    runs.reload()
+    data.reload()
+    clips = {name: load_clips(f"/data/datasets/{name}", "train") for name in datasets}
+    items = select_rows(clips, dict(zip(datasets, weights, strict=True)), groups, question_share, seed)
+    server = _serve(model, "", 32768, gpus=1)
+    try:
+        backend = VLLMBackend("http://localhost:8000/v1", "porcheye", temperature, 1.0, 768, workers=64)
+        built = sample_groups(backend, items, samples, seed, MAX_ZOOMS)
+    finally:
+        server.terminate()
+    stats = group_stats(built)
+    part = {"type": Value("string"), "text": Value("string")}
+    features = Features(
+        {
+            "id": Value("string"),
+            "source": Value("string"),
+            "task": Value("string"),
+            "prompt": [{"role": Value("string"), "content": [part]}],
+            "images": Sequence(Image()),
+            "completions": [[{"role": Value("string"), "content": Value("string")}]],
+            "rewards": Sequence(Value("float32")),
+            "zooms": Sequence(Value("int32")),
+        }
+    )
+    rows = [
+        g
+        | {
+            "prompt": [
+                {"role": m["role"], "content": [{"type": c["type"], "text": c.get("text")} for c in m["content"]]}
+                for m in g["prompt"]
+            ]
+        }
+        for g in built
+    ]
+    Dataset.from_list(rows, features=features).push_to_hub(repo, private=True, max_shard_size="500MB")
+    run = tracking.start_run(
+        "grpo-data",
+        repo.split("/")[-1],
+        {"model": model, "groups": groups, "samples": samples, "temperature": temperature},
+    )
+    run.summary.update(tracking.flat_scalars(stats))
+    run.finish()
+    return stats
+
+
 API_SECRETS = [*SECRETS, modal.Secret.from_name("nebius"), modal.Secret.from_name("openrouter")]
 API_BASES = {"nebius": "https://api.tokenfactory.nebius.com/v1", "openrouter": "https://openrouter.ai/api/v1"}
 API_KEYS = {"nebius": "NEBIUS_API_KEY", "openrouter": "OPENROUTER_API_KEY"}
@@ -383,17 +457,25 @@ def rescore_run(tag: str, dataset: str, split: str, seed: int, per_source: int, 
 
 @app.local_entrypoint()
 def train(
-    config: str, dataset: str, run_name: str, gpu: str = "H100", hub_model_id: str = "", max_steps: int = 0
+    config: str,
+    dataset: str,
+    run_name: str,
+    gpu: str = "H100",
+    hub_model_id: str = "",
+    max_steps: int = 0,
+    script: str = "sft",
+    overrides: str = "",
 ) -> None:
+    """`overrides` are space-separated `--key=value` flags for the Halo script, e.g. the model to start from."""
     function = {"H100": train_h100, "H200": train_h200, "B200": train_b200}[gpu]
-    code = function.remote(config, dataset, run_name, hub_model_id, max_steps)
+    code = function.remote(config, dataset, run_name, hub_model_id, max_steps, overrides.split(), script)
     if code != 0:
         raise SystemExit(f"training exited with {code}; the log is logs/{run_name}.log on the porcheye-runs volume")
 
 
 @app.local_entrypoint()
-def merge(run_name: str, hub_model_id: str = "") -> None:
-    sys.stdout.write(merge_run.remote(run_name, hub_model_id) + "\n")
+def merge(run_name: str, hub_model_id: str = "", checkpoint: str = "") -> None:
+    sys.stdout.write(merge_run.remote(run_name, hub_model_id, checkpoint) + "\n")
 
 
 @app.local_entrypoint()
@@ -435,3 +517,20 @@ def evaluate_hosted(
 def rescore(tag: str, dataset: str, split: str = "test", seed: int = 0, per_source: int = 80) -> None:
     report = rescore_run.remote(tag, dataset, split, seed, per_source, HOSTED_MAX_FRAMES)
     sys.stdout.write(json.dumps({k: v for k, v in report["overall"].items() if k != "per_type"}, indent=1) + "\n")
+
+
+@app.local_entrypoint()
+def grpo_data(
+    model: str,
+    datasets: str,
+    weights: str,
+    repo: str,
+    groups: int = 1200,
+    samples: int = 8,
+    temperature: float = 1.0,
+    question_share: float = 0.3,
+) -> None:
+    names = [name.strip() for name in datasets.split(",")]
+    shares = [float(value) for value in weights.split(",")]
+    stats = sample_grpo.remote(model, names, shares, groups, samples, temperature, question_share, repo)
+    sys.stdout.write(json.dumps(stats, indent=1) + "\n")
