@@ -21,6 +21,7 @@ from porcheye.dedup import near_duplicate_pairs, phash
 
 MAX_BITS = 6
 DATA = Path("/data")
+OVERLAP_REPORT = DATA / "reports" / "overlap.json"  # publish.py leaves its flagged test clips out
 
 app = modal.App("porcheye-overlap")
 volume = modal.Volume.from_name("porcheye-data", create_if_missing=True, version=2)
@@ -49,6 +50,7 @@ def source_overlap(dataset: str) -> dict:
         "test_clips": len(splits["test"]),
         "test_clips_with_a_near_duplicate_frame": len(flagged),
         "near_duplicate_frame_pairs": len(pairs),
+        "flagged_test_clips": sorted(flagged),
     }
 
 
@@ -56,7 +58,7 @@ def source_overlap(dataset: str) -> dict:
 def check(datasets: list[str]) -> dict:
     volume.reload()
     report = {name: source_overlap(name) for name in datasets}
-    out = DATA / "reports" / "overlap.json"
+    out = OVERLAP_REPORT
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=1))
     volume.commit()
@@ -65,4 +67,6 @@ def check(datasets: list[str]) -> dict:
 
 @app.local_entrypoint()
 def main(datasets: str) -> None:
-    sys.stdout.write(json.dumps(check.remote([name.strip() for name in datasets.split(",")]), indent=1) + "\n")
+    report = check.remote([name.strip() for name in datasets.split(",")])
+    summary = {name: {k: v for k, v in r.items() if k != "flagged_test_clips"} for name, r in report.items()}
+    sys.stdout.write(json.dumps(summary, indent=1) + "\n")

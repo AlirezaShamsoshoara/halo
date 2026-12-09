@@ -19,6 +19,8 @@ from pathlib import Path
 
 import modal
 
+from porcheye.data.overlap import OVERLAP_REPORT
+
 DATA = Path("/data")
 LICENSES = {
     "synthetic": "generated for this project with Qwen/Qwen-Image and Qwen/Qwen-Image-Edit (Apache-2.0)",
@@ -114,7 +116,16 @@ def build_and_push(
     }
     train = mix_train(loaded["train"], dict(zip(sources, weights, strict=True)), train_clips, seed)
     val = [clip for clips in loaded["val"].values() for clip in capped(clips, val_cap, seed)]
-    test = [clip for clips in loaded["test"].values() for clip in capped(clips, eval_cap, seed)]
+    flagged = set()
+    if OVERLAP_REPORT.exists():  # test clips with a keyframe that nearly duplicates a training keyframe
+        flagged = {
+            clip_id for r in json.loads(OVERLAP_REPORT.read_text()).values() for clip_id in r["flagged_test_clips"]
+        }
+    test = [
+        clip
+        for clips in loaded["test"].values()
+        for clip in capped([c for c in clips if c.id not in flagged], eval_cap, seed)
+    ]
 
     crops = DATA / "crops" / sft_repo.replace("/", "__")
     features = Features(
