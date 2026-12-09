@@ -2,7 +2,9 @@
 
 A group is one row of Halo's offline GRPO format: the row's prompt (its keyframes as `images`), the first reply of
 each sample as a completion, and its reward. A sample that asks to zoom is carried through the zoom loop, and its
-reward is that of the answer it reached minus the zoom cost, so the group teaches when zooming pays.
+reward is that of the answer it reached minus the zoom cost, so the group teaches when zooming pays. The SFT model
+rarely zooms on its own, so rows with a small labeled object also get `forced_zooms` completions that make the
+demonstration's zoom request, each scored by the answer the model then gives.
 """
 
 from __future__ import annotations
@@ -15,9 +17,10 @@ from PIL import Image
 
 from porcheye.eval.backends import Backend, Conversation
 from porcheye.eval.run import run_conversations
-from porcheye.records import prompt_rows
+from porcheye.records import prompt_rows, zoom_turns
 from porcheye.rewards import row_reward
-from porcheye.schema import Clip
+from porcheye.schema import Clip, format_clock
+from porcheye.zoom import crop, demonstration_target, request_text
 
 CHUNK = 64  # rows whose frames are held in memory at once
 
@@ -39,10 +42,30 @@ def select_rows(
     return picked
 
 
+def _forced_zoom(row: dict[str, Any], clip: Clip, images: list[Image.Image]) -> Conversation | None:
+    """The row's conversation after the demonstration's zoom request and its crop, or None with no target."""
+    request = demonstration_target(clip) if row["question"] is None else None
+    if request is None:
+        return None
+    frames = sorted(clip.frames, key=lambda frame: frame.time)
+    index = [format_clock(frame.time) for frame in frames].index(request.time)
+    turns, _ = zoom_turns(request, frames[index].image)
+    conversation = Conversation(
+        row, clip, [dict(m) for m in row["messages"]] + turns, [*images, crop(images[index], request.box)]
+    )
+    return conversation
+
+
 def sample_groups(
-    backend: Backend, items: Sequence[tuple[dict[str, Any], Clip]], samples: int, seed: int, max_zooms: int
+    backend: Backend,
+    items: Sequence[tuple[dict[str, Any], Clip]],
+    samples: int,
+    seed: int,
+    max_zooms: int,
+    forced_zooms: int = 0,
 ) -> list[dict[str, Any]]:
-    """One group per row: `samples` first replies and their rewards, sampled `CHUNK` rows at a time."""
+    """One group per row: `samples` first replies and their rewards, plus `forced_zooms` demonstration zooms on
+    rows that have a zoom target, sampled `CHUNK` rows at a time."""
     groups = []
     for start in range(0, len(items), CHUNK):
         chunk = items[start : start + CHUNK]
@@ -58,6 +81,17 @@ def sample_groups(
                 zooms = len(conversation.turns) - 1
                 reward = row_reward(conversation.turns[-1].text, conversation.row, conversation.clip, zooms)
                 out.append((conversation.turns[0].text, reward, zooms))
+        for k in range(forced_zooms):
+            forced = [
+                (out, _forced_zoom(row, clip, images))
+                for out, (row, clip), images in zip(replies, chunk, frames, strict=True)
+            ]
+            forced = [(out, c) for out, c in forced if c is not None]
+            run_conversations(backend, [c for _, c in forced], seed + 500 + 1000 * k, max_zooms - 1)
+            for out, conversation in forced:
+                zooms = 1 + len(conversation.turns) - 1
+                reward = row_reward(conversation.turns[-1].text, conversation.row, conversation.clip, zooms)
+                out.append((request_text(demonstration_target(conversation.clip)), reward, zooms))
         for (row, clip), out in zip(chunk, replies, strict=True):
             groups.append(
                 {

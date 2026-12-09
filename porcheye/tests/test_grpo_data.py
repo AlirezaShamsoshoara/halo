@@ -46,3 +46,23 @@ def test_groups_carry_first_replies_with_zoom_charged_rewards(tmp_path):
     assert len(group["images"]) == 2 and group["prompt"][0]["role"] == "user"
     stats = group_stats(groups)
     assert stats["all"]["groups_with_signal"] == 3 and stats["all"]["zoom_rate"] == 0.5
+
+
+def test_forced_zooms_add_the_demonstration_request_scored_by_the_answer_after_it(tmp_path):
+    clip = _clip(tmp_path, "z")
+    small = [{"label": "cat", "box": [480, 480, 520, 520]}]
+    clip = type(clip)(
+        clip.id,
+        clip.source,
+        clip.camera,
+        clip.split,
+        [type(clip.frames[0])(100.0, clip.frames[0].image, small), clip.frames[1]],
+        clip.events,
+        clip.questions,
+    )
+    items = select_rows({"cct": [clip]}, {"cct": 1.0}, total=1, question_share=0.0, seed=0)
+    groups = sample_groups(_Alternating(), items, samples=1, seed=0, max_zooms=2, forced_zooms=1)
+    group = groups[0]
+    assert len(group["completions"]) == 2 and group["zooms"] == [0, 1]
+    assert group["completions"][1][0]["content"] == '{"tool": "zoom", "time": "00:01:40", "box": [400, 400, 600, 600]}'
+    assert abs(group["rewards"][1] - (1.0 - ZOOM_COST)) < 1e-9

@@ -324,6 +324,7 @@ def sample_grpo(
     question_share: float,
     repo: str,
     seed: int = 0,
+    forced_zooms: int = 2,
 ) -> dict:
     """Serve `model`, sample `samples` replies to `groups` training rows and push them as offline GRPO groups."""
     from datasets import Dataset, Features, Image, Sequence, Value  # noqa: PLC0415 - container-only
@@ -339,7 +340,7 @@ def sample_grpo(
     server = _serve(model, "", 32768, gpus=1)
     try:
         backend = VLLMBackend("http://localhost:8000/v1", "porcheye", temperature, 1.0, 768, workers=64)
-        built = sample_groups(backend, items, samples, seed, MAX_ZOOMS)
+        built = sample_groups(backend, items, samples, seed, MAX_ZOOMS, forced_zooms)
     finally:
         server.terminate()
     stats = group_stats(built)
@@ -539,8 +540,11 @@ def grpo_data(
     samples: int = 8,
     temperature: float = 1.0,
     question_share: float = 0.3,
+    forced_zooms: int = 2,
 ) -> None:
     names = [name.strip() for name in datasets.split(",")]
     shares = [float(value) for value in weights.split(",")]
-    stats = sample_grpo.remote(model, names, shares, groups, samples, temperature, question_share, repo)
+    stats = sample_grpo.remote(
+        model, names, shares, groups, samples, temperature, question_share, repo, 0, forced_zooms
+    )
     sys.stdout.write(json.dumps(stats, indent=1) + "\n")
