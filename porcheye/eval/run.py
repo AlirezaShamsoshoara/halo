@@ -112,6 +112,8 @@ def per_source_sample(clips: list, count: int, seed: int = 1234) -> list:
 
 def evaluate(args: argparse.Namespace, backend: Backend) -> dict[str, Any]:
     clips = load_clips(args.dataset, args.split, args.limit)
+    if args.max_frames:  # hosted APIs cap images per request; a clip plus its zoom crops must fit
+        clips = [clip for clip in clips if len(clip.frames) <= args.max_frames]
     if args.per_source:
         clips = per_source_sample(clips, args.per_source)
     conversations = []
@@ -246,6 +248,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-questions", type=int, default=2, help="questions per clip besides the event log")
     parser.add_argument("--limit", type=int, help="first N clips only")
     parser.add_argument("--per-source", type=int, help="a fixed seeded draw of at most N clips per source")
+    parser.add_argument("--max-frames", type=int, help="only clips with at most N keyframes (before the draw)")
     parser.add_argument(
         "--max-zooms", type=int, default=MAX_ZOOMS, help="zoom requests a row may make; 0 turns zoom off"
     )

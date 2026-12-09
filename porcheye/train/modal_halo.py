@@ -306,6 +306,7 @@ def evaluate_vllm(
 API_SECRETS = [*SECRETS, modal.Secret.from_name("nebius"), modal.Secret.from_name("openrouter")]
 API_BASES = {"nebius": "https://api.tokenfactory.nebius.com/v1", "openrouter": "https://openrouter.ai/api/v1"}
 API_KEYS = {"nebius": "NEBIUS_API_KEY", "openrouter": "OPENROUTER_API_KEY"}
+HOSTED_MAX_FRAMES = 16 - MAX_ZOOMS  # Nebius takes at most 16 images per request
 api_image = (
     modal.Image.debian_slim(python_version="3.12")
     .pip_install("pillow", "numpy", "scipy", "wandb", "huggingface_hub")
@@ -358,8 +359,8 @@ def evaluate_api(
         "--predictions",
         str(out_dir / f"{split}-seed0.predictions.jsonl"),
     ]
-    if per_source:
-        command += ["--per-source", str(per_source)]
+    if per_source:  # the comparison subset: clips that fit a 16-image request with their zoom crops
+        command += ["--per-source", str(per_source), "--max-frames", str(HOSTED_MAX_FRAMES)]
     if extra_body:
         command += ["--extra-body", extra_body]
     command += ["--max-new-tokens", str(max_new_tokens)]
