@@ -26,8 +26,9 @@ import modal
 from porcheye import tracking
 from porcheye.zoom import MAX_ZOOMS
 
-REPO = Path(__file__).resolve().parents[2]
 REMOTE_REPO = "/repo"
+# In a container this file sits at /root, outside the checkout, which is mounted at REMOTE_REPO.
+REPO = Path(__file__).resolve().parents[2] if modal.is_local() else Path(REMOTE_REPO)
 RUNS = Path("/mnt/halo")
 IGNORE = [".git", "**/.git", "checkpoints", ".venvs", ".cache", "**/__pycache__", "**/*.log", "halo_runs"]
 HALO_VERSION = "1.3.0"
