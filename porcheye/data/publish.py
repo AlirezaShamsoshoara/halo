@@ -10,7 +10,9 @@ holds `val/` and `test/` as `clips.jsonl` plus JPEG frames, which `porcheye.eval
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import random
 import shutil
 import sys
 from pathlib import Path
@@ -63,6 +65,17 @@ def _card(kind: str, counts: dict, clip_sources: set[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def capped(clips: list, cap: int, seed: int) -> list:
+    """At most `cap` clips (all when `cap` is 0), drawn so that clips with and without events keep their shares."""
+    if not cap or len(clips) <= cap:
+        return list(clips)
+    rng = random.Random(seed)
+    empty = [clip for clip in clips if not clip.events]
+    busy = [clip for clip in clips if clip.events]
+    keep_empty = round(cap * len(empty) / len(clips))
+    return sorted(rng.sample(empty, keep_empty) + rng.sample(busy, cap - keep_empty), key=lambda clip: clip.id)
+
+
 @app.function(
     image=image,
     volumes={"/data": volume},
@@ -72,8 +85,17 @@ def _card(kind: str, counts: dict, clip_sources: set[str]) -> str:
     memory=32768,
 )
 def build_and_push(
-    sources: list[str], weights: list[float], train_clips: int, sft_repo: str, eval_repo: str, seed: int = 0
+    sources: list[str],
+    weights: list[float],
+    train_clips: int,
+    sft_repo: str,
+    eval_repo: str,
+    seed: int = 0,
+    eval_cap: int = 300,
+    val_cap: int = 100,
 ) -> dict:
+    """Push the SFT mix and the eval set. Each source gives the eval set at most `eval_cap` test clips and
+    `val_cap` val clips, a seeded draw that keeps its share of empty clips."""
     from datasets import Dataset, DatasetDict, Features, Image, Sequence, Value  # noqa: PLC0415
     from huggingface_hub import HfApi  # noqa: PLC0415
 
@@ -91,8 +113,8 @@ def build_and_push(
         for split in ("train", "val", "test")
     }
     train = mix_train(loaded["train"], dict(zip(sources, weights, strict=True)), train_clips, seed)
-    val = [clip for clips in loaded["val"].values() for clip in clips]
-    test = [clip for clips in loaded["test"].values() for clip in clips]
+    val = [clip for clips in loaded["val"].values() for clip in capped(clips, val_cap, seed)]
+    test = [clip for clips in loaded["test"].values() for clip in capped(clips, eval_cap, seed)]
 
     crops = DATA / "crops" / sft_repo.replace("/", "__")
     features = Features(
@@ -133,7 +155,7 @@ def build_and_push(
                 relative = f"{split_name}/frames/{clip.id}/{index:03d}.jpg"
                 (staging / relative).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(frame.image, staging / relative)
-                frames.append(type(frame)(frame.time, relative))
+                frames.append(dataclasses.replace(frame, image=relative))
             relocated.append(
                 Clip(clip.id, clip.source, clip.camera, split_name, frames, clip.events, clip.questions, clip.meta)
             )
@@ -150,9 +172,17 @@ def build_and_push(
 
 
 @app.local_entrypoint()
-def main(sources: str, weights: str, train_clips: int, sft_repo: str, eval_repo: str, seed: int = 0) -> None:
+def main(
+    sources: str,
+    weights: str,
+    train_clips: int,
+    sft_repo: str,
+    eval_repo: str,
+    seed: int = 0,
+    eval_cap: int = 300,
+    val_cap: int = 100,
+) -> None:
     names = [name.strip() for name in sources.split(",")]
     shares = [float(value) for value in weights.split(",")]
-    sys.stdout.write(
-        json.dumps(build_and_push.remote(names, shares, train_clips, sft_repo, eval_repo, seed), indent=1) + "\n"
-    )
+    result = build_and_push.remote(names, shares, train_clips, sft_repo, eval_repo, seed, eval_cap, val_cap)
+    sys.stdout.write(json.dumps(result, indent=1) + "\n")
