@@ -19,6 +19,7 @@ from pathlib import Path
 
 import modal
 
+from porcheye import tracking
 from porcheye.dataset import write_splits
 from porcheye.schema import Clip
 from porcheye.synth.scenarios import ClipPlan, edit_plan, make_plans
@@ -58,7 +59,7 @@ gpu_image = (
 )
 cpu_image = (
     modal.Image.debian_slim(python_version="3.12")
-    .pip_install("pillow", "numpy", "scipy")
+    .pip_install("pillow", "numpy", "scipy", "wandb")
     .add_local_python_source("porcheye")
 )
 
@@ -265,7 +266,7 @@ def _plan_job(plan: ClipPlan) -> dict:
     }
 
 
-@app.function(image=cpu_image, volumes={"/data": volume}, timeout=24 * 3600)
+@app.function(image=cpu_image, volumes={"/data": volume}, secrets=[modal.Secret.from_name("wandb")], timeout=24 * 3600)
 def render_dataset(
     scenes: int, clips_per_scene: int, seed: int, run: str, steps: int, judge_model: str, verify: bool, dataset: str
 ) -> dict:
@@ -327,6 +328,7 @@ def render_dataset(
     rendered = sum(EditRenderer().render_scene.map(pending)) if pending else 0
 
     rejected: dict[str, list[str]] = {sid: [] for sid in by_scene}
+    judged: list[list] = []
     if verify:
         verify_jobs = [
             {
@@ -337,8 +339,21 @@ def render_dataset(
             }
             for sid, job in zip(sorted(by_scene), edit_jobs, strict=True)
         ]
-        for sid, verdicts in zip(sorted(by_scene), verify_scene.map(verify_jobs), strict=True):
+        for sid, job, verdicts in zip(sorted(by_scene), verify_jobs, verify_scene.map(verify_jobs), strict=True):
             rejected[sid] = [key for key, verdict in verdicts.items() if not verdict["ok"]]
+            states = dict(job["states"])
+            judged.extend(
+                [
+                    sid,
+                    key,
+                    " + ".join(states[key]) or "(empty)",
+                    v["ok"],
+                    "; ".join(v["missing"]),
+                    "; ".join(v.get("misplaced", [])),
+                    "; ".join(v["unexpected"]),
+                ]
+                for key, v in verdicts.items()
+            )
 
     name = dataset or f"synth-{run}"
     compose_jobs = [
@@ -354,17 +369,26 @@ def render_dataset(
         for (sid, scene_plans), edits in zip(sorted(by_scene.items()), edit_jobs, strict=True)
     ]
     clips = [clip for batch in compose_scene.map(compose_jobs) for clip in batch]
-    counts = write_splits((Clip.from_json(clip) for clip in clips), DATA / "datasets" / name)
+    final = [Clip.from_json(clip) for clip in clips]
+    counts = write_splits(final, DATA / "datasets" / name)
     volume.commit()
-    return {
+    summary = {
         "dataset": f"/data/datasets/{name}",
         "clips": counts,
         "dropped_clips": len(plans) - len(clips),
         "scenes": len(scenes_by_id),
+        "scenes_whose_empty_base_failed": len(failed_bases),
         "edits_rendered": rendered,
+        "states_judged": len(judged),
         "rejected_states": sum(len(keys) for keys in rejected.values()),
-        "scenes_whose_empty_base_failed": failed_bases,
     }
+    tracking.log_dataset("data-synth", name, summary, final, DATA / "datasets" / name)
+    if judged:
+        run = tracking.start_run("data-synth-judge", name, {"judge_model": judge_model})
+        columns = ["scene", "state", "should show", "ok", "missing", "misplaced", "unexpected"]
+        tracking.table(run, "verdicts", columns, judged)
+        run.finish()
+    return summary | {"failed_bases": failed_bases}
 
 
 @app.local_entrypoint()

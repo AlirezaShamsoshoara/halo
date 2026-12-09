@@ -23,6 +23,8 @@ from pathlib import Path
 
 import modal
 
+from porcheye import tracking
+
 REPO = Path(__file__).resolve().parents[2]
 REMOTE_REPO = "/repo"
 RUNS = Path("/mnt/halo")
@@ -61,8 +63,10 @@ blackwell = _train_image("blackwell")
 vllm_image = (
     modal.Image.from_registry(f"public.ecr.aws/whitecircle/halo:vllm-0.32.0-{HALO_VERSION}")
     .entrypoint([])
-    .run_commands(f"python3 -m pip install --no-cache-dir 'modal=={modal.__version__}' scipy")
-    .env({"VLLM_SERVER_DEV_MODE": "0", "HF_HOME": f"{RUNS}/hf"})
+    .run_commands(f"python3 -m pip install --no-cache-dir 'modal=={modal.__version__}' scipy wandb")
+    .env(
+        {"VLLM_SERVER_DEV_MODE": "0", "HF_HOME": f"{RUNS}/hf", "PYTHONPATH": REMOTE_REPO, "WANDB_PROJECT": "porcheye"}
+    )
     .add_local_dir(REPO, REMOTE_REPO, ignore=IGNORE)
 )
 VOLUMES = {str(RUNS): runs, "/data": data}
@@ -253,6 +257,8 @@ def evaluate_vllm(
                 str(max_questions),
                 "--workers",
                 "32",
+                "--wandb-run",
+                f"{tag}-{split}-seed{seed}",
                 "--out",
                 str(out),
                 "--predictions",
@@ -282,6 +288,11 @@ def evaluate_vllm(
     }
     summary["efficiency"] = {seed: r["efficiency"] for seed, r in reports.items()}
     (out_dir / f"{split}-summary.json").write_text(json.dumps(summary, indent=1))
+    run = tracking.start_run(
+        "eval-summary", f"{tag}-{split}", {"model": model, "dataset": dataset, "split": split, "seeds": list(reports)}
+    )
+    run.summary.update(tracking.flat_scalars({k: v for k, v in summary.items() if k != "efficiency"}))
+    run.finish()
     runs.commit()
     return summary
 

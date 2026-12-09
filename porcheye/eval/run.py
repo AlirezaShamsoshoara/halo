@@ -17,6 +17,7 @@ from typing import Any
 
 from PIL import Image
 
+from porcheye import tracking
 from porcheye.dataset import load_clips
 from porcheye.eval.backends import (
     Backend,
@@ -146,7 +147,60 @@ def evaluate(args: argparse.Namespace, backend: Backend) -> dict[str, Any]:
     }
     if args.predictions:
         Path(args.predictions).write_text("".join(json.dumps(p) + "\n" for p in predictions), encoding="utf-8")
+    if args.wandb_run:
+        log_to_wandb(args, report, conversations)
     return report
+
+
+def _event_lines(events) -> str:
+    return (
+        "\n".join(
+            f"{format_clock(e.start)} {e.type}" + (f" ({e.species})" if e.species else "")
+            for e in sorted(events, key=lambda e: e.start)
+        )
+        or "(none)"
+    )
+
+
+def log_to_wandb(args: argparse.Namespace, report: dict[str, Any], conversations: list[Conversation]) -> None:
+    """One W&B run: every metric, the per-type table, and the first `--wandb-examples` log rows with their frames,
+    zoom crops, gold events and the model's events."""
+    run = tracking.start_run("eval", args.wandb_run, report["config"])
+    scalars = tracking.flat_scalars({k: report[k] for k in ("overall", "by_source", "efficiency")})
+    run.log(scalars)
+    run.summary.update(scalars)
+    per_type = report["overall"].get("per_type") or {}
+    tracking.table(
+        run,
+        "per_type",
+        ["type", "precision", "recall", "f1", "support"],
+        [[kind, v.get("precision"), v.get("recall"), v["f1"], v["support"]] for kind, v in sorted(per_type.items())],
+    )
+    rows = []
+    for conversation in [c for c in conversations if c.row["question"] is None][: args.wandb_examples]:
+        frames = len(conversation.clip.frames)
+        parsed = parse_output(conversation.turns[-1].text)
+        crops = conversation.images[frames:]
+        rows.append(
+            [
+                conversation.row["id"],
+                conversation.clip.source,
+                tracking.picture(tracking.strip(conversation.images[:frames])),
+                tracking.picture(tracking.strip(crops)) if crops else None,
+                len(crops),
+                _event_lines(conversation.clip.events),
+                _event_lines(parsed.events),
+                "; ".join(parsed.errors),
+                conversation.turns[-1].text,
+            ]
+        )
+    tracking.table(
+        run,
+        "examples",
+        ["id", "source", "frames", "zoom crops", "zooms", "gold", "predicted", "errors", "reply"],
+        rows,
+    )
+    run.finish()
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -175,6 +229,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--batch-size", type=int, default=8, help="rows per generate call (for --backend transformers)"
     )
     parser.add_argument("--out", help="also write the report here")
+    parser.add_argument("--wandb-run", help="also log the report and examples as this W&B run (needs WANDB_API_KEY)")
+    parser.add_argument(
+        "--wandb-examples", type=int, default=48, help="event-log rows shown in the W&B examples table"
+    )
     parser.add_argument("--predictions", help="write every reply and its grade as JSONL here")
     return parser.parse_args(argv)
 

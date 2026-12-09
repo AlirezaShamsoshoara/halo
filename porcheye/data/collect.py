@@ -28,10 +28,11 @@ from pathlib import Path
 import modal
 from PIL import Image
 
+from porcheye import tracking
 from porcheye.data.cameratraps import BOXES_URL, METADATA_URL, SPLITS_URL, build_plans
 from porcheye.data.meva import ANNOTATION_ROOTS, FPS, plan_paths, unique_videos
 from porcheye.data.people import PersonDetector
-from porcheye.dataset import write_splits
+from porcheye.dataset import load_clips, write_splits
 from porcheye.keyframes import extract_frames, to_jpeg
 from porcheye.schema import Clip
 
@@ -49,7 +50,7 @@ hf_cache = modal.Volume.from_name(
 image = (
     modal.Image.debian_slim(python_version="3.12")
     .apt_install("ffmpeg", "git")
-    .pip_install("pillow", "numpy", "scipy", "pyyaml")
+    .pip_install("pillow", "numpy", "scipy", "pyyaml", "wandb")
     .add_local_python_source("porcheye")
 )
 detector_image = (
@@ -237,7 +238,7 @@ def sample_by_split(clips: list[dict], max_clips: int, seed: int) -> list[dict]:
     return picked
 
 
-@app.function(image=image, volumes={"/data": volume}, timeout=12 * 3600)
+@app.function(image=image, volumes={"/data": volume}, secrets=[modal.Secret.from_name("wandb")], timeout=12 * 3600)
 def collect_frames(plans: str, dataset: str, max_clips: int = 0, seed: int = 0, chunk: int = 40) -> dict:
     """Collect the frames of `/data/plans/<plans>.jsonl` into `/data/datasets/<dataset>`; returns counts only."""
     volume.reload()
@@ -263,9 +264,29 @@ def collect_frames(plans: str, dataset: str, max_clips: int = 0, seed: int = 0, 
         relabeled = [clip for batch in PeopleDetector().relabel.map([dataset] * len(chunks), chunks) for clip in batch]
         logger.warning("person detector kept %d of %d video clips", len(relabeled), len(extracted))
         done += relabeled
-    counts = write_splits((Clip.from_json(clip) for clip in done), DATA / "datasets" / dataset)
+    final = [Clip.from_json(clip) for clip in done]
+    counts = write_splits(final, DATA / "datasets" / dataset)
     volume.commit()
-    return {"dataset": f"/data/datasets/{dataset}", "clips": counts, "dropped": len(clips) - len(done)}
+    summary = {"dataset": f"/data/datasets/{dataset}", "clips": counts, "dropped": len(clips) - len(done)}
+    tracking.log_dataset("data-collect", dataset, summary, final, DATA / "datasets" / dataset)
+    return summary
+
+
+@app.function(image=image, volumes={"/data": volume}, secrets=[modal.Secret.from_name("wandb")], timeout=3600)
+def log_collected(dataset: str) -> dict:
+    """Log a dataset collected before W&B logging existed, as `collect_frames` logs a new one."""
+    volume.reload()
+    root = DATA / "datasets" / dataset
+    splits = [split for split in ("train", "val", "test") if (root / split / "clips.jsonl").exists()]
+    clips = [clip for split in splits for clip in load_clips(str(root), split)]
+    summary = {"dataset": str(root), "clips": dict(Counter(clip.split for clip in clips))}
+    tracking.log_dataset("data-collect", dataset, summary, clips, root)
+    return summary
+
+
+@app.local_entrypoint()
+def log(dataset: str) -> None:
+    sys.stdout.write(json.dumps(log_collected.remote(dataset), indent=1) + "\n")
 
 
 @app.local_entrypoint()
