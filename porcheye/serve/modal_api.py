@@ -54,12 +54,13 @@ class Demo:
     @modal.enter()
     def start(self) -> None:
         """Start the two vLLM servers one after the other: each sizes its cache from the memory free when it
-        starts, so two starting at once both claim the same memory and the second fails."""
+        starts, so two starting at once both claim the same memory and the second fails. Each takes at most 32
+        sequences, since its share of the GPU holds too few Mamba cache blocks for vLLM's default of 1024."""
         self.servers = []
         for name, path in MODELS.items():
             command = [
                 "vllm", "serve", path, "--served-model-name", name, "--port", str(PORTS[name]),
-                "--max-model-len", "32768", "--gpu-memory-utilization", "0.42",
+                "--max-model-len", "32768", "--gpu-memory-utilization", "0.42", "--max-num-seqs", "32",
                 "--limit-mm-per-prompt", json.dumps({"image": MAX_FRAMES + MAX_ZOOMS}),
             ]  # fmt: skip
             server = subprocess.Popen(command)

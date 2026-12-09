@@ -1,0 +1,289 @@
+{
+  "config": {
+    "model": "porcheye",
+    "adapter": null,
+    "chat_template": null,
+    "dataset": "Crashbandicoote2/porcheye-eval",
+    "split": "test",
+    "seed": 2,
+    "backend": "vllm",
+    "base_url": "http://localhost:8000/v1",
+    "api_key_env": null,
+    "temperature": 0.6,
+    "top_p": 0.95,
+    "max_new_tokens": 768,
+    "max_questions": 2,
+    "limit": null,
+    "per_source": null,
+    "max_zooms": 2,
+    "workers": 32,
+    "batch_size": 8,
+    "wandb_run": "base-qwen3.5-9b-test-seed2",
+    "wandb_examples": 48
+  },
+  "overall": {
+    "clips": 733,
+    "event_precision": 0.7844311377245509,
+    "event_recall": 0.8061538461538461,
+    "event_f1": 0.7951441578148709,
+    "event_f1_ci95": [
+      0.7756041426927504,
+      0.8166409861325116
+    ],
+    "event_macro_f1": 0.6957761227827146,
+    "per_type": {
+      "person_arrives": {
+        "precision": 0.8098159509202454,
+        "recall": 0.8461538461538461,
+        "f1": 0.8275862068965518,
+        "support": 312
+      },
+      "person_leaves": {
+        "precision": 0.6741935483870968,
+        "recall": 0.6698717948717948,
+        "f1": 0.6720257234726688,
+        "support": 312
+      },
+      "package_delivered": {
+        "precision": 0.59375,
+        "recall": 0.6404494382022472,
+        "f1": 0.6162162162162163,
+        "support": 89
+      },
+      "package_picked_up": {
+        "precision": 0.9230769230769231,
+        "recall": 0.631578947368421,
+        "f1": 0.7499999999999999,
+        "support": 38
+      },
+      "mail_delivered": {
+        "precision": 0.9767441860465116,
+        "recall": 0.9767441860465116,
+        "f1": 0.9767441860465116,
+        "support": 43
+      },
+      "vehicle_arrives": {
+        "precision": 0.34210526315789475,
+        "recall": 1.0,
+        "f1": 0.5098039215686275,
+        "support": 13
+      },
+      "vehicle_leaves": {
+        "precision": 0.2727272727272727,
+        "recall": 0.375,
+        "f1": 0.3157894736842105,
+        "support": 8
+      },
+      "animal_passes": {
+        "precision": 0.897119341563786,
+        "recall": 0.8989690721649485,
+        "f1": 0.898043254376931,
+        "support": 485
+      }
+    },
+    "start_mae_s": 1.221294851384637,
+    "end_mae_s": 14.342551078156387,
+    "false_alert_rate": 0.23809523809523808,
+    "empty_clips": 84,
+    "json_valid_rate": 0.9877216916780355,
+    "species_accuracy": 0.6697247706422018,
+    "qa_accuracy": 0.8581173260572987,
+    "qa_accuracy_by_kind": {
+      "count": 0.8879310344827587,
+      "text": 0.5352941176470588,
+      "time": 0.8113207547169812,
+      "yes_no": 0.9168646080760094
+    },
+    "questions": 1466
+  },
+  "by_source": {
+    "cct": {
+      "clips": 300,
+      "event_precision": 0.8962025316455696,
+      "event_recall": 0.8805970149253731,
+      "event_f1": 0.8883312421580929,
+      "event_f1_ci95": [
+        0.8575129533678757,
+        0.9158163265306122
+      ],
+      "event_macro_f1": 0.8928121059268601,
+      "per_type": {
+        "person_arrives": {
+          "precision": 0.0,
+          "recall": 1.0,
+          "f1": 0.0,
+          "support": 0
+        },
+        "person_leaves": {
+          "precision": 0.0,
+          "recall": 1.0,
+          "f1": 0.0,
+          "support": 0
+        },
+        "vehicle_arrives": {
+          "precision": 0.0,
+          "recall": 1.0,
+          "f1": 0.0,
+          "support": 0
+        },
+        "animal_passes": {
+          "precision": 0.9053708439897699,
+          "recall": 0.8805970149253731,
+          "f1": 0.8928121059268601,
+          "support": 402
+        }
+      },
+      "start_mae_s": 0.17796610169491525,
+      "end_mae_s": 11.265536723163843,
+      "false_alert_rate": 0.4444444444444444,
+      "empty_clips": 9,
+      "json_valid_rate": 0.9966666666666667,
+      "species_accuracy": 0.6101694915254238,
+      "qa_accuracy": 0.865,
+      "qa_accuracy_by_kind": {
+        "count": 0.9882352941176471,
+        "text": 0.5217391304347826,
+        "time": 0.9428571428571428,
+        "yes_no": 0.9649122807017544
+      },
+      "questions": 600
+    },
+    "meva": {
+      "clips": 102,
+      "event_precision": 0.8786127167630058,
+      "event_recall": 0.8685714285714285,
+      "event_f1": 0.8735632183908046,
+      "event_f1_ci95": [
+        0.8309455587392551,
+        0.9090909090909091
+      ],
+      "event_macro_f1": 0.45107776838546065,
+      "per_type": {
+        "person_arrives": {
+          "precision": 0.8863636363636364,
+          "recall": 0.975,
+          "f1": 0.9285714285714285,
+          "support": 80
+        },
+        "person_leaves": {
+          "precision": 0.8809523809523809,
+          "recall": 0.8705882352941177,
+          "f1": 0.8757396449704142,
+          "support": 85
+        },
+        "package_delivered": {
+          "precision": 1.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 5
+        },
+        "package_picked_up": {
+          "precision": 1.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 5
+        },
+        "vehicle_arrives": {
+          "precision": 0.0,
+          "recall": 1.0,
+          "f1": 0.0,
+          "support": 0
+        }
+      },
+      "start_mae_s": 2.3569736831642856,
+      "end_mae_s": 2.9814709114885583,
+      "false_alert_rate": null,
+      "empty_clips": 0,
+      "json_valid_rate": 0.9509803921568627,
+      "species_accuracy": null,
+      "qa_accuracy": 0.8333333333333334,
+      "qa_accuracy_by_kind": {
+        "count": 0.7808219178082192,
+        "time": 0.8333333333333334,
+        "yes_no": 0.8672566371681416
+      },
+      "questions": 204
+    },
+    "synthetic": {
+      "clips": 331,
+      "event_precision": 0.7057291666666666,
+      "event_recall": 0.7496542185338866,
+      "event_f1": 0.7270288397048961,
+      "event_f1_ci95": [
+        0.6967485069674851,
+        0.7578231292517007
+      ],
+      "event_macro_f1": 0.6991204251745218,
+      "per_type": {
+        "person_arrives": {
+          "precision": 0.7848101265822784,
+          "recall": 0.8017241379310345,
+          "f1": 0.7931769722814498,
+          "support": 232
+        },
+        "person_leaves": {
+          "precision": 0.6,
+          "recall": 0.5947136563876652,
+          "f1": 0.5973451327433628,
+          "support": 227
+        },
+        "package_delivered": {
+          "precision": 0.59375,
+          "recall": 0.6785714285714286,
+          "f1": 0.6333333333333334,
+          "support": 84
+        },
+        "package_picked_up": {
+          "precision": 0.9230769230769231,
+          "recall": 0.7272727272727273,
+          "f1": 0.8135593220338984,
+          "support": 33
+        },
+        "mail_delivered": {
+          "precision": 0.9767441860465116,
+          "recall": 0.9767441860465116,
+          "f1": 0.9767441860465116,
+          "support": 43
+        },
+        "vehicle_arrives": {
+          "precision": 0.37142857142857144,
+          "recall": 1.0,
+          "f1": 0.5416666666666666,
+          "support": 13
+        },
+        "vehicle_leaves": {
+          "precision": 0.2727272727272727,
+          "recall": 0.375,
+          "f1": 0.3157894736842105,
+          "support": 8
+        },
+        "animal_passes": {
+          "precision": 0.8631578947368421,
+          "recall": 0.9879518072289156,
+          "f1": 0.9213483146067416,
+          "support": 83
+        }
+      },
+      "start_mae_s": 1.5842380155168416,
+      "end_mae_s": 19.538394744209654,
+      "false_alert_rate": 0.21333333333333335,
+      "empty_clips": 75,
+      "json_valid_rate": 0.9909365558912386,
+      "species_accuracy": 0.926829268292683,
+      "qa_accuracy": 0.8595166163141994,
+      "qa_accuracy_by_kind": {
+        "count": 0.8842105263157894,
+        "text": 0.59375,
+        "time": 0.7169811320754716,
+        "yes_no": 0.8888888888888888
+      },
+      "questions": 662
+    }
+  },
+  "efficiency": {
+    "mean_completion_tokens_per_row": 166.00272851296043,
+    "mean_latency_s_per_row": 3.7427876202087296,
+    "mean_zooms_per_row": 0.0,
+    "rows_with_a_zoom": 0.0
+  }
+}

@@ -1,0 +1,60 @@
+{
+ "porcheye-synth-v1a": {
+  "train_clips": 465,
+  "test_clips": 94,
+  "test_clips_with_a_near_duplicate_frame": 0,
+  "near_duplicate_frame_pairs": 0,
+  "flagged_test_clips": []
+ },
+ "porcheye-synth-v1b": {
+  "train_clips": 935,
+  "test_clips": 237,
+  "test_clips_with_a_near_duplicate_frame": 0,
+  "near_duplicate_frame_pairs": 0,
+  "flagged_test_clips": []
+ },
+ "porcheye-cct": {
+  "train_clips": 3286,
+  "test_clips": 1941,
+  "test_clips_with_a_near_duplicate_frame": 29,
+  "near_duplicate_frame_pairs": 196,
+  "flagged_test_clips": [
+   "cct-1-2014-03-15-7015bbb8",
+   "cct-105-2011-05-27-6f19bf8c",
+   "cct-105-2011-05-29-6f19c02e",
+   "cct-105-2011-06-04-6f19c0d9",
+   "cct-105-2012-04-18-6f1a4db3",
+   "cct-105-2012-04-18-6f1a4ee8",
+   "cct-105-2012-04-19-6f1a5161",
+   "cct-27-2014-05-25-70123091",
+   "cct-27-2014-05-25-701233dc",
+   "cct-27-2014-05-25-7012355e",
+   "cct-27-2014-05-25-70123880",
+   "cct-40-2011-11-04-6f062187",
+   "cct-46-2011-06-16-6f16b3d4",
+   "cct-7-2011-06-20-6f06ca97",
+   "cct-7-2011-06-27-6f06d482",
+   "cct-7-2011-07-03-6f06dc40",
+   "cct-7-2011-07-11-6f06e17a",
+   "cct-7-2011-11-06-6f071e87",
+   "cct-7-2011-11-23-6f07258f",
+   "cct-7-2012-01-19-6f074cf8",
+   "cct-7-2012-02-29-6f076033",
+   "cct-7-2012-03-30-6f0787f5",
+   "cct-7-2012-04-02-6f078bd4",
+   "cct-7-2012-04-02-6f079278",
+   "cct-7-2012-04-06-6f079f6e",
+   "cct-7-2012-04-14-6f07a787",
+   "cct-7-2012-04-15-6f07ac0c",
+   "cct-7-2012-04-18-6f07b2d9",
+   "cct-76-2013-12-10-6f555985"
+  ]
+ },
+ "porcheye-meva": {
+  "train_clips": 133,
+  "test_clips": 102,
+  "test_clips_with_a_near_duplicate_frame": 0,
+  "near_duplicate_frame_pairs": 0,
+  "flagged_test_clips": []
+ }
+}
