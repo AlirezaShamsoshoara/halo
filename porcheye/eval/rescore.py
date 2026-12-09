@@ -42,9 +42,19 @@ def rescore(
         score = score_clip(parse_output(replies[f"{clip.id}:log"]), clip.events, clip.source)
         scores["all"].append(score)
         scores[clip.source].append(score)
+        if clip.meta.get("template"):
+            held_out = "held-out" if clip.meta.get("held_out") or clip.id.endswith("-h") else "seen"
+            scores[f"template:{clip.meta['template']} ({held_out})"].append(score)
     return {
         "overall": summarize_scores(scores["all"]),
-        "by_source": {name: summarize_scores(s) for name, s in sorted(scores.items()) if name != "all"},
+        "by_source": {
+            name: summarize_scores(s) for name, s in sorted(scores.items()) if name != "all" and ":" not in name
+        },
+        "by_template": {
+            name.split(":", 1)[1]: summarize_scores(s)
+            for name, s in sorted(scores.items())
+            if name.startswith("template:")
+        },
     }
 
 

@@ -514,9 +514,19 @@ def evaluate_hosted(
 
 
 @app.local_entrypoint()
-def rescore(tag: str, dataset: str, split: str = "test", seed: int = 0, per_source: int = 80) -> None:
-    report = rescore_run.remote(tag, dataset, split, seed, per_source, HOSTED_MAX_FRAMES)
+def rescore(
+    tag: str, dataset: str, split: str = "test", seed: int = 0, per_source: int = 80, breakdown: bool = False
+) -> None:
+    """The run's event-log scores on the hosted-comparison subset, or with `--per-source 0` on every clip;
+    `--breakdown` adds per-source and per-template F1, false alerts and clip counts."""
+    report = rescore_run.remote(tag, dataset, split, seed, per_source, HOSTED_MAX_FRAMES if per_source else 0)
     sys.stdout.write(json.dumps({k: v for k, v in report["overall"].items() if k != "per_type"}, indent=1) + "\n")
+    if breakdown:
+        for group in ("by_source", "by_template"):
+            for name, r in report[group].items():
+                sys.stdout.write(
+                    f"{group} {name}: clips {r['clips']} F1 {r['event_f1']:.3f} false-alert {r['false_alert_rate']}\n"
+                )
 
 
 @app.local_entrypoint()
