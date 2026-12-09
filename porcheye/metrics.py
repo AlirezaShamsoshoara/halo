@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import random
 import re
 from collections import Counter, defaultdict
@@ -11,7 +12,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
-from scipy.optimize import linear_sum_assignment
 
 from porcheye.schema import EVENT_TYPES, Event, ParsedOutput, parse_clock
 
@@ -23,20 +23,58 @@ _INT_IN_TEXT = re.compile(r"\b(\d+)\b")
 _NUMBER_WORDS = {"zero": 0, "no": 0, "none": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
 
 
+def min_cost_assignment(cost: Sequence[Sequence[float]]) -> list[tuple[int, int]]:
+    """A minimum-cost one-to-one assignment of rows to columns (Hungarian algorithm), every row of the smaller
+    side assigned. Pure Python, so the eval runs in images without SciPy; clips hold a handful of events."""
+    transposed = len(cost) > len(cost[0])
+    matrix = [list(row) for row in zip(*cost, strict=True)] if transposed else [list(row) for row in cost]
+    n, m = len(matrix), len(matrix[0])
+    u, v, way = [0.0] * (n + 1), [0.0] * (m + 1), [0] * (m + 1)
+    owner = [0] * (m + 1)  # owner[j]: the row (1-based) assigned to column j, 0 for none
+    for i in range(1, n + 1):
+        owner[0], j0 = i, 0
+        minv, used = [math.inf] * (m + 1), [False] * (m + 1)
+        while True:
+            used[j0] = True
+            i0, delta, j1 = owner[j0], math.inf, 0
+            for j in range(1, m + 1):
+                if not used[j]:
+                    reduced = matrix[i0 - 1][j - 1] - u[i0] - v[j]
+                    if reduced < minv[j]:
+                        minv[j], way[j] = reduced, j0
+                    if minv[j] < delta:
+                        delta, j1 = minv[j], j
+            for j in range(m + 1):
+                if used[j]:
+                    u[owner[j]] += delta
+                    v[j] -= delta
+                else:
+                    minv[j] -= delta
+            j0 = j1
+            if owner[j0] == 0:
+                break
+        while j0:
+            j1 = way[j0]
+            owner[j0] = owner[j1]
+            j0 = j1
+    pairs = [(owner[j] - 1, j - 1) for j in range(1, m + 1) if owner[j]]
+    return sorted((c, r) for r, c in pairs) if transposed else sorted(pairs)
+
+
 def match_events(
     predicted: Sequence[Event], gold: Sequence[Event], window: float = MATCH_WINDOW_S
 ) -> list[tuple[int, int]]:
     """Optimal one-to-one pairs (predicted index, gold index) of the same type whose starts lie within `window` s."""
     if not predicted or not gold:
         return []
-    cost = np.full((len(predicted), len(gold)), _UNMATCHABLE)
-    for i, pred in enumerate(predicted):
-        for j, true in enumerate(gold):
-            gap = abs(pred.start - true.start)
-            if pred.type == true.type and gap <= window:
-                cost[i, j] = gap
-    rows, cols = linear_sum_assignment(cost)
-    return [(int(i), int(j)) for i, j in zip(rows, cols, strict=True) if cost[i, j] < _UNMATCHABLE]
+    cost = [
+        [
+            abs(p.start - g.start) if p.type == g.type and abs(p.start - g.start) <= window else _UNMATCHABLE
+            for g in gold
+        ]
+        for p in predicted
+    ]
+    return [(i, j) for i, j in min_cost_assignment(cost) if cost[i][j] < _UNMATCHABLE]
 
 
 @dataclass

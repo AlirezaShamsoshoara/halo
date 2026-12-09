@@ -1,3 +1,4 @@
+import itertools
 import json
 import random
 
@@ -5,7 +6,7 @@ from PIL import Image
 
 from porcheye.dataset import load_clips, write_clips
 from porcheye.eval.run import main
-from porcheye.metrics import grade_answer, match_events, score_clip, summarize_scores
+from porcheye.metrics import grade_answer, match_events, min_cost_assignment, score_clip, summarize_scores
 from porcheye.questions import candidate_questions
 from porcheye.schema import Clip, Event, Frame, ParsedOutput
 
@@ -99,3 +100,17 @@ def test_eval_with_empty_replies_misses_every_event(tmp_path, capsys):
     assert report["overall"]["event_recall"] == 0.0
     assert report["overall"]["false_alert_rate"] == 0.0
     assert report["overall"]["qa_accuracy"] < 1.0
+
+
+def test_min_cost_assignment_matches_brute_force_on_random_matrices():
+    rng = random.Random(0)
+    for _ in range(200):
+        n, m = rng.randint(1, 5), rng.randint(1, 5)
+        cost = [[rng.choice([rng.random() * 15, 1e9]) for _ in range(m)] for _ in range(n)]
+        pairs = min_cost_assignment(cost)
+        assert len(pairs) == min(n, m) and len({i for i, _ in pairs}) == len({j for _, j in pairs}) == len(pairs)
+        if n <= m:
+            best = min(sum(cost[i][j] for i, j in enumerate(perm)) for perm in itertools.permutations(range(m), n))
+        else:
+            best = min(sum(cost[i][j] for j, i in enumerate(perm)) for perm in itertools.permutations(range(n), m))
+        assert abs(sum(cost[i][j] for i, j in pairs) - best) < 1e-6
