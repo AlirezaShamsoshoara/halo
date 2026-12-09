@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import random
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -89,8 +90,23 @@ def run_conversations(backend: Backend, conversations: list[Conversation], seed:
         open_ = still_open
 
 
+def per_source_sample(clips: list, count: int, seed: int = 1234) -> list:
+    """A fixed draw of at most `count` clips per source, the same for every model it compares."""
+    by_source: dict[str, list] = defaultdict(list)
+    for clip in clips:
+        by_source[clip.source].append(clip)
+    rng = random.Random(seed)
+    return [
+        c
+        for _, group in sorted(by_source.items())
+        for c in sorted(rng.sample(group, min(count, len(group))), key=lambda c: c.id)
+    ]
+
+
 def evaluate(args: argparse.Namespace, backend: Backend) -> dict[str, Any]:
     clips = load_clips(args.dataset, args.split, args.limit)
+    if args.per_source:
+        clips = per_source_sample(clips, args.per_source)
     conversations = []
     for clip in clips:
         for row in prompt_rows(clip, args.max_questions):
@@ -221,6 +237,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-new-tokens", type=int, default=768)
     parser.add_argument("--max-questions", type=int, default=2, help="questions per clip besides the event log")
     parser.add_argument("--limit", type=int, help="first N clips only")
+    parser.add_argument("--per-source", type=int, help="a fixed seeded draw of at most N clips per source")
     parser.add_argument(
         "--max-zooms", type=int, default=MAX_ZOOMS, help="zoom requests a row may make; 0 turns zoom off"
     )

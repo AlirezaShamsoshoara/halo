@@ -10,6 +10,7 @@ import base64
 import io
 import json
 import time
+import urllib.error
 import urllib.request
 import zlib
 from concurrent.futures import ThreadPoolExecutor
@@ -20,6 +21,8 @@ from PIL import Image
 
 from porcheye.records import summarize
 from porcheye.schema import Clip, target_json
+
+RETRIES = 8
 
 
 @dataclass
@@ -213,8 +216,15 @@ class VLLMBackend:
             body["chat_template_kwargs"] = {"enable_thinking": False}  # a vLLM extension that hosted APIs may refuse
         request = urllib.request.Request(self.url, data=json.dumps(body).encode(), headers=self.headers)
         started = time.perf_counter()
-        with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
-            payload = json.load(response)
+        for attempt in range(RETRIES + 1):
+            try:
+                with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
+                    payload = json.load(response)
+                break
+            except urllib.error.HTTPError as error:  # hosted APIs rate-limit and shed load; a client error is final
+                if error.code not in (429, 500, 502, 503, 504) or attempt == RETRIES:
+                    raise RuntimeError(f"{self.url} answered {error.code}: {error.read()[:300]!r}") from None
+                time.sleep(float(error.headers.get("Retry-After") or 0) or 5 * (attempt + 1))
         usage = payload.get("usage") or {}
         text = payload["choices"][0]["message"]["content"] or ""
         return Generation(text, usage.get("completion_tokens"), time.perf_counter() - started)

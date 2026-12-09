@@ -303,6 +303,61 @@ def evaluate_vllm(
     return summary
 
 
+API_SECRETS = [*SECRETS, modal.Secret.from_name("nebius"), modal.Secret.from_name("openrouter")]
+API_BASES = {"nebius": "https://api.tokenfactory.nebius.com/v1", "openrouter": "https://openrouter.ai/api/v1"}
+API_KEYS = {"nebius": "NEBIUS_API_KEY", "openrouter": "OPENROUTER_API_KEY"}
+api_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .pip_install("pillow", "numpy", "scipy", "wandb", "huggingface_hub")
+    .add_local_python_source("porcheye")
+)
+
+
+@app.function(image=api_image, volumes=VOLUMES, secrets=API_SECRETS, timeout=8 * 3600)
+def evaluate_api(
+    provider: str, model: str, dataset: str, tag: str, split: str, per_source: int, max_questions: int, workers: int
+) -> dict:
+    """Score a hosted model (Nebius Token Factory or OpenRouter) with the same eval command, one seed."""
+    out_dir = RUNS / "evals" / tag
+    out_dir.mkdir(parents=True, exist_ok=True)
+    command = [
+        sys.executable,
+        "-m",
+        "porcheye.eval.run",
+        "--backend",
+        "vllm",
+        "--base-url",
+        API_BASES[provider],
+        "--api-key-env",
+        API_KEYS[provider],
+        "--model",
+        model,
+        "--dataset",
+        dataset,
+        "--split",
+        split,
+        "--seed",
+        "0",
+        "--max-questions",
+        str(max_questions),
+        "--workers",
+        str(workers),
+        "--wandb-run",
+        f"{tag}-{split}",
+        "--out",
+        str(out_dir / f"{split}-seed0.json"),
+        "--predictions",
+        str(out_dir / f"{split}-seed0.predictions.jsonl"),
+    ]
+    if per_source:
+        command += ["--per-source", str(per_source)]
+    code = subprocess.run(command, check=False).returncode
+    runs.commit()
+    if code != 0:
+        raise SystemExit(f"the eval exited with {code}")
+    return json.loads((out_dir / f"{split}-seed0.json").read_text())["overall"]
+
+
 @app.local_entrypoint()
 def train(
     config: str, dataset: str, run_name: str, gpu: str = "H100", hub_model_id: str = "", max_steps: int = 0
@@ -332,3 +387,18 @@ def evaluate(
         model, dataset, tag, split, [int(s) for s in seeds.split(",")], chat_template, 2, limit
     )
     sys.stdout.write(json.dumps(summary, indent=1) + "\n")
+
+
+@app.local_entrypoint()
+def evaluate_hosted(
+    provider: str,
+    model: str,
+    dataset: str,
+    tag: str,
+    split: str = "test",
+    per_source: int = 80,
+    max_questions: int = 0,
+    workers: int = 4,
+) -> None:
+    overall = evaluate_api.remote(provider, model, dataset, tag, split, per_source, max_questions, workers)
+    sys.stdout.write(json.dumps({k: v for k, v in overall.items() if k != "per_type"}, indent=1) + "\n")
