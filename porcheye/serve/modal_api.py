@@ -53,6 +53,8 @@ image = (
 class Demo:
     @modal.enter()
     def start(self) -> None:
+        """Start the two vLLM servers one after the other: each sizes its cache from the memory free when it
+        starts, so two starting at once both claim the same memory and the second fails."""
         self.servers = []
         for name, path in MODELS.items():
             command = [
@@ -60,10 +62,12 @@ class Demo:
                 "--max-model-len", "32768", "--gpu-memory-utilization", "0.42",
                 "--limit-mm-per-prompt", json.dumps({"image": MAX_FRAMES + MAX_ZOOMS}),
             ]  # fmt: skip
-            self.servers.append(subprocess.Popen(command))
-        for name in MODELS:
+            server = subprocess.Popen(command)
+            self.servers.append(server)
             deadline = time.time() + 1200
             while True:
+                if server.poll() is not None:
+                    raise RuntimeError(f"vLLM for {name} exited with {server.returncode}")
                 try:
                     with urllib.request.urlopen(f"http://localhost:{PORTS[name]}/health", timeout=5):
                         break
