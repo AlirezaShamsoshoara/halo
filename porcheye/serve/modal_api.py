@@ -1,0 +1,142 @@
+"""The PorchEye demo API on Modal: a vLLM server with the trained model behind one web endpoint.
+
+    modal deploy porcheye/serve/modal_api.py
+    POST <web url>/analyze  {"frames": [{"time": "HH:MM:SS", "image": "<base64 JPEG>"}], "question": "...", "model": "porcheye"}
+
+The reply carries the event log, the summary, the answer, every zoom the model asked for with its crop, and the
+latency and tokens. `model` is "porcheye" or "base", served side by side for the comparison view. Requests need
+the `x-demo-key` header to match the `porcheye-demo` secret's DEMO_KEY. The app scales to zero when idle.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import os
+import subprocess
+import time
+import urllib.request
+from pathlib import Path
+
+import modal
+
+from porcheye.zoom import MAX_ZOOMS
+
+MAX_FRAMES = 16
+RUNS = Path("/mnt/halo")
+MODELS = {"porcheye": str(RUNS / "merged" / "porcheye-final"), "base": "Qwen/Qwen3.5-9B"}
+PORTS = {"porcheye": 8000, "base": 8001}
+
+app = modal.App("porcheye-demo")
+runs = modal.Volume.from_name("porcheye-runs", create_if_missing=True, version=2)
+image = (
+    modal.Image.from_registry("public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0")
+    .entrypoint([])
+    .run_commands(
+        'ln -sf "$(command -v python3)" /usr/local/bin/python',
+        f"python3 -m pip install --no-cache-dir 'modal=={modal.__version__}' scipy fastapi",
+    )
+    .env({"HF_HOME": f"{RUNS}/hf"})
+    .add_local_python_source("porcheye")
+)
+
+
+@app.cls(
+    image=image,
+    gpu="H100",
+    volumes={str(RUNS): runs},
+    secrets=[modal.Secret.from_name("porcheye-demo"), modal.Secret.from_name("huggingface")],
+    scaledown_window=300,
+    timeout=900,
+)
+class Demo:
+    @modal.enter()
+    def start(self) -> None:
+        self.servers = []
+        for name, path in MODELS.items():
+            command = [
+                "vllm", "serve", path, "--served-model-name", name, "--port", str(PORTS[name]),
+                "--max-model-len", "32768", "--gpu-memory-utilization", "0.42",
+                "--limit-mm-per-prompt", json.dumps({"image": MAX_FRAMES + MAX_ZOOMS}),
+            ]  # fmt: skip
+            self.servers.append(subprocess.Popen(command))
+        for name in MODELS:
+            deadline = time.time() + 1200
+            while True:
+                try:
+                    with urllib.request.urlopen(f"http://localhost:{PORTS[name]}/health", timeout=5):
+                        break
+                except OSError:
+                    if time.time() > deadline:
+                        raise RuntimeError(f"vLLM for {name} did not start") from None
+                    time.sleep(3)
+
+    @modal.asgi_app()
+    def web(self):  # noqa: ANN201 - a FastAPI app, which only the container imports
+        from fastapi import FastAPI, Header, HTTPException  # noqa: PLC0415 - container-only
+
+        api = FastAPI(docs_url=None, redoc_url=None)
+
+        @api.post("/analyze")
+        def analyze(body: dict, x_demo_key: str = Header(default="")) -> dict:
+            if x_demo_key != os.environ["DEMO_KEY"]:
+                raise HTTPException(status_code=401, detail="bad demo key")
+            try:
+                return self.analyze(body)
+            except ValueError as error:
+                raise HTTPException(status_code=400, detail=str(error)) from None
+
+        return api
+
+    def analyze(self, body: dict) -> dict:
+        """One clip through the zoom loop; raises ValueError on a request the demo does not take."""
+        from PIL import Image  # noqa: PLC0415
+
+        from porcheye.eval.backends import Conversation, VLLMBackend  # noqa: PLC0415
+        from porcheye.eval.run import run_conversations  # noqa: PLC0415
+        from porcheye.records import user_content  # noqa: PLC0415
+        from porcheye.schema import Clip, Frame, parse_clock, parse_output  # noqa: PLC0415
+        from porcheye.zoom import parse_zoom  # noqa: PLC0415
+
+        model = body.get("model", "porcheye")
+        frames = sorted(body.get("frames") or [], key=lambda f: parse_clock(f["time"]))
+        if model not in MODELS or not 2 <= len(frames) <= MAX_FRAMES:
+            raise ValueError(f"model must be one of {sorted(MODELS)}, with 2 to {MAX_FRAMES} frames")
+        images = [Image.open(io.BytesIO(base64.b64decode(f["image"]))).convert("RGB") for f in frames]
+        clip = Clip(
+            "demo",
+            "upload",
+            "demo",
+            "test",
+            [Frame(parse_clock(f["time"]), f"frame{i}") for i, f in enumerate(frames)],
+            [],
+        )
+        question = (body.get("question") or "").strip() or None
+        row = {"id": "demo", "question": question}
+        conversation = Conversation(
+            row, clip, [{"role": "user", "content": user_content(clip.frames, question)}], images
+        )
+        backend = VLLMBackend(f"http://localhost:{PORTS[model]}/v1", model, 0.0, 1.0, 768, workers=1)
+        started = time.perf_counter()
+        run_conversations(backend, [conversation], seed=0, max_zooms=MAX_ZOOMS)
+        zooms = []
+        for turn, crop in zip(conversation.turns[:-1], conversation.images[len(frames) :], strict=False):
+            request = parse_zoom(turn.text)
+            buffer = io.BytesIO()
+            crop.save(buffer, format="JPEG", quality=88)
+            zooms.append(
+                {"time": request.time, "box": list(request.box), "crop": base64.b64encode(buffer.getvalue()).decode()}
+            )
+        parsed = parse_output(conversation.turns[-1].text)
+        return {
+            "model": model,
+            "events": [event.to_output() for event in parsed.events],
+            "summary": parsed.summary,
+            "answer": parsed.answer,
+            "zooms": zooms,
+            "valid": parsed.valid,
+            "errors": parsed.errors,
+            "latency_s": round(time.perf_counter() - started, 2),
+            "completion_tokens": sum(t.completion_tokens or 0 for t in conversation.turns),
+        }
