@@ -16,7 +16,7 @@ from porcheye.schema import find_json_payload
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 DEFAULT_JUDGE = "google/gemini-3.8-flash"
 RATE_LIMIT_RETRIES = 8  # new OpenRouter accounts get 20 requests a minute per model
-JUDGE_REVISION = 2  # bump when the prompt or the verdict changes, so cached verdicts are not reused
+JUDGE_REVISION = 3  # bump when the prompt or the verdict changes, so cached verdicts are not reused
 
 
 @dataclass(frozen=True)
@@ -32,10 +32,12 @@ def judge_prompt(expected: Sequence[str]) -> str:
     listed = "\n".join(f"- {item}" for item in expected) or "- nothing: the porch and yard are empty"
     return (
         "This is a frame from a home security camera. It should show exactly these people, animals, vehicles "
-        f"and packages, each where its description says, and no others:\n{listed}\n\n"
+        f"and packages, and no others:\n{listed}\n\n"
+        "Match items by what they are, not by exact wording or exact spot: a box by the steps still counts as "
+        "a box on the doormat. Location matters in one way only: whether an item is on the property (porch, "
+        "steps, walkway, yard, driveway) or out on the street or public sidewalk.\n"
         'Reply with one JSON object: {"missing": [expected items you cannot see], '
-        '"misplaced": [expected items you see somewhere other than their description says; a person or vehicle '
-        "described as on the street or sidewalk counts as misplaced if it is on the porch, walkway, yard or driveway], "
+        '"misplaced": [expected items on the property that the list puts on the street or sidewalk, or the reverse], '
         '"unexpected": [people, animals, vehicles or packages you see that are not listed], '
         '"photorealistic": true or false}. Ignore the house, plants, furniture, weather and cars parked along the street.'
     )
