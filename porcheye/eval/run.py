@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -39,7 +40,10 @@ def build_backend(args: argparse.Namespace) -> Backend:
     if not args.model:
         raise SystemExit("--model is required for the transformers and vllm backends")
     if args.backend == "vllm":
-        return VLLMBackend(args.base_url, args.model, args.temperature, args.top_p, args.max_new_tokens, args.workers)
+        api_key = os.environ[args.api_key_env] if args.api_key_env else None
+        return VLLMBackend(
+            args.base_url, args.model, args.temperature, args.top_p, args.max_new_tokens, args.workers, api_key=api_key
+        )
     return TransformersBackend(
         args.model,
         args.temperature,
@@ -154,7 +158,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--split", default="test")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--backend", choices=["transformers", "vllm", "gold", "empty"], default="transformers")
-    parser.add_argument("--base-url", default="http://localhost:8000", help="vLLM server for --backend vllm")
+    parser.add_argument(
+        "--base-url", default="http://localhost:8000/v1", help="OpenAI-compatible endpoint for --backend vllm"
+    )
+    parser.add_argument("--api-key-env", help="environment variable that holds the API key of a hosted endpoint")
     parser.add_argument("--temperature", type=float, default=0.6)
     parser.add_argument("--top-p", type=float, default=0.95)
     parser.add_argument("--max-new-tokens", type=int, default=768)

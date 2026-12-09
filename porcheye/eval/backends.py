@@ -174,7 +174,8 @@ def wire_messages(messages: list[dict[str, Any]], images: list[Image.Image]) -> 
 
 
 class VLLMBackend:
-    """Calls a running vLLM (or any OpenAI-compatible) server with `workers` requests in flight."""
+    """Calls a running vLLM server, or a hosted OpenAI-compatible API when `api_key` is set, with `workers`
+    requests in flight. `base_url` ends before `/chat/completions`, as OpenAI clients take it."""
 
     def __init__(
         self,
@@ -185,8 +186,13 @@ class VLLMBackend:
         max_new_tokens: int,
         workers: int = 32,
         timeout_s: float = 300,
+        api_key: str | None = None,
     ) -> None:
-        self.url = base_url.rstrip("/") + "/v1/chat/completions"
+        self.url = base_url.rstrip("/") + "/chat/completions"
+        self.headers = {"Content-Type": "application/json"}
+        if api_key:
+            self.headers["Authorization"] = f"Bearer {api_key}"
+        self.hosted = api_key is not None
         self.model, self.temperature, self.top_p, self.max_new_tokens = model, temperature, top_p, max_new_tokens
         self.workers, self.timeout_s = workers, timeout_s
 
@@ -202,11 +208,10 @@ class VLLMBackend:
             "top_p": self.top_p,
             "max_tokens": self.max_new_tokens,
             "seed": row_seed(seed, f"{conversation.row['id']}:{len(conversation.turns)}"),
-            "chat_template_kwargs": {"enable_thinking": False},
         }
-        request = urllib.request.Request(
-            self.url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
-        )
+        if not self.hosted:
+            body["chat_template_kwargs"] = {"enable_thinking": False}  # a vLLM extension that hosted APIs may refuse
+        request = urllib.request.Request(self.url, data=json.dumps(body).encode(), headers=self.headers)
         started = time.perf_counter()
         with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
             payload = json.load(response)
