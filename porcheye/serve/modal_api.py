@@ -25,7 +25,7 @@ from porcheye.zoom import MAX_ZOOMS
 
 MAX_FRAMES = 16
 RUNS = Path("/mnt/halo")
-MODELS = {"porcheye": str(RUNS / "merged" / "porcheye-final"), "base": "Qwen/Qwen3.5-9B"}
+MODELS = {"porcheye": "Crashbandicoote2/porcheye-qwen3.5-9b", "base": "Qwen/Qwen3.5-9B"}
 PORTS = {"porcheye": 8000, "base": 8001}
 
 app = modal.App("porcheye-demo")
