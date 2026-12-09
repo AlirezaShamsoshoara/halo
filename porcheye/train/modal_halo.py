@@ -424,8 +424,23 @@ HOSTED_MAX_FRAMES = 16 - MAX_ZOOMS  # Nebius takes at most 16 images per request
 api_image = (
     modal.Image.debian_slim(python_version="3.12")
     .pip_install("pillow", "numpy", "scipy", "wandb", "huggingface_hub")
+    .add_local_file(REPO / "porcheye" / "cards" / "model.md", "/root/model_card.md")
     .add_local_python_source("porcheye")
 )
+
+
+@app.function(image=api_image, volumes=VOLUMES, secrets=SECRETS, timeout=3 * 3600)
+def push_model(merged: str, repo: str) -> str:
+    """Upload a merged model from the runs volume to a private Hub repo, with porcheye/cards/model.md as its card."""
+    from huggingface_hub import HfApi  # noqa: PLC0415 - container-only
+
+    runs.reload()
+    api = HfApi()
+    api.create_repo(repo, private=True, exist_ok=True)
+    api.upload_folder(repo_id=repo, folder_path=merged, commit_message="PorchEye, trained with Halo")
+    card = Path(__file__).parent / "model_card.md"
+    api.upload_file(path_or_fileobj=card.read_bytes(), path_in_repo="README.md", repo_id=repo)
+    return f"https://huggingface.co/{repo}"
 
 
 @app.function(image=api_image, volumes=VOLUMES, secrets=API_SECRETS, timeout=8 * 3600)
@@ -598,3 +613,8 @@ def general(model: str, tag: str, count: int = 300) -> None:
 def evaluate_judges_way(tag: str, args: str) -> None:
     """`args` are the eval command's flags after `--backend transformers`, e.g. "--model ... --dataset ..."."""
     sys.stdout.write(json.dumps(evaluate_in_halo_image.remote(args.split(), tag), indent=1) + "\n")
+
+
+@app.local_entrypoint()
+def publish_model(merged: str, repo: str) -> None:
+    sys.stdout.write(push_model.remote(merged, repo) + "\n")
