@@ -46,7 +46,6 @@ def _train_image(arch: str) -> modal.Image:
         .run_commands("pip install --upgrade 'typing_extensions>=4.14' 'aiohttp>=3.12'")
         .env(
             {
-                "PYTHONPATH": REMOTE_REPO,
                 "CUDA_DEVICE_MAX_CONNECTIONS": "1",
                 "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
                 "HF_HOME": f"{RUNS}/hf",
@@ -57,6 +56,7 @@ def _train_image(arch: str) -> modal.Image:
             }
         )
         .add_local_dir(REPO, REMOTE_REPO, ignore=IGNORE)
+        .add_local_python_source("porcheye")
     )
 
 
@@ -66,16 +66,17 @@ vllm_image = (
     modal.Image.from_registry(f"public.ecr.aws/whitecircle/halo:vllm-0.32.0-{HALO_VERSION}")
     .entrypoint([])
     .run_commands(f"python3 -m pip install --no-cache-dir 'modal=={modal.__version__}' scipy wandb")
-    .env(
-        {"VLLM_SERVER_DEV_MODE": "0", "HF_HOME": f"{RUNS}/hf", "PYTHONPATH": REMOTE_REPO, "WANDB_PROJECT": "porcheye"}
-    )
+    .env({"VLLM_SERVER_DEV_MODE": "0", "HF_HOME": f"{RUNS}/hf", "WANDB_PROJECT": "porcheye"})
     .add_local_dir(REPO, REMOTE_REPO, ignore=IGNORE)
+    .add_local_python_source("porcheye")
 )
 VOLUMES = {str(RUNS): runs, "/data": data}
 
 
-def _run_logged(command: list[str], log: Path, env: dict[str, str] | None = None) -> int:
+def _run_logged(command: list[str], log: Path) -> int:
+    """Run `command` in the checkout with the checkout first on PYTHONPATH, so its Halo shadows the image's."""
     log.parent.mkdir(parents=True, exist_ok=True)
+    env = {**os.environ, "PYTHONPATH": f"{REMOTE_REPO}:{os.environ.get('PYTHONPATH', '')}"}
     with log.open("w") as handle:
         process = subprocess.Popen(
             command, cwd=REMOTE_REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env
@@ -236,7 +237,6 @@ def evaluate_vllm(
     server = _serve(model, chat_template, max_model_len, gpus=1)
     out_dir = RUNS / "evals" / tag
     out_dir.mkdir(parents=True, exist_ok=True)
-    env = {**os.environ, "PYTHONPATH": f"{REMOTE_REPO}:{os.environ.get('PYTHONPATH', '')}"}
     reports = {}
     try:
         for seed in seeds or [0, 1, 2]:
@@ -268,7 +268,7 @@ def evaluate_vllm(
             ]
             if limit:
                 command += ["--limit", str(limit)]
-            if _run_logged(command, out_dir / f"{split}-seed{seed}.log", env=env) != 0:
+            if _run_logged(command, out_dir / f"{split}-seed{seed}.log") != 0:
                 raise SystemExit(f"eval seed {seed} failed; see evals/{tag} on the porcheye-runs volume")
             reports[seed] = json.loads(out.read_text())
     finally:
