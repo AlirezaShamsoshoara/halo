@@ -417,6 +417,7 @@ def render_dataset(
         "states_judged": len(judged),
         "rejected_states": sum(len(keys) for keys in rejected.values()),
     }
+    volume.reload()  # frames were written and committed by other containers
     tracking.log_dataset("data-synth", name, summary, final, DATA / "datasets" / name)
     if judged:
         run = tracking.start_run("data-synth-judge", name, {"judge_model": judge_model})

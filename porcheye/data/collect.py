@@ -268,6 +268,7 @@ def collect_frames(plans: str, dataset: str, max_clips: int = 0, seed: int = 0, 
     counts = write_splits(final, DATA / "datasets" / dataset)
     volume.commit()
     summary = {"dataset": f"/data/datasets/{dataset}", "clips": counts, "dropped": len(clips) - len(done)}
+    volume.reload()  # frames were written and committed by other containers
     tracking.log_dataset("data-collect", dataset, summary, final, DATA / "datasets" / dataset)
     return summary
 
