@@ -59,7 +59,8 @@ def per_turn_rows(records: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
 
     Qwen3.5's template writes the empty `<think></think>` block only on the last assistant turn, and inference
     always opens a reply with it; an earlier turn such as a zoom request renders without it, so a row that trains
-    it there teaches a context the model never meets. Train with `train_on_last_assistant_only: true`."""
+    it only there teaches a context the model never meets. The VLM path trains every assistant turn, so the full row
+    still trains its earlier turns in that unseen context, which inference never reaches."""
     out = []
     for record in records:
         messages = json.loads(record["messages"])
