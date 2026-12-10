@@ -34,13 +34,15 @@ class Generation:
 
 @dataclass
 class Conversation:
-    """One eval row being answered: its turns so far and the images they show."""
+    """One eval row being answered: its turns so far and the images they show. `sources`, when set, holds one
+    image per keyframe that zoom crops are cut from (a higher-resolution copy); otherwise crops come from `images`."""
 
     row: dict[str, Any]
     clip: Clip
     messages: list[dict[str, Any]]
     images: list[Image.Image]
     turns: list[Generation] = field(default_factory=list)
+    sources: list[Image.Image] | None = None
 
 
 def row_seed(seed: int, key: str) -> int:

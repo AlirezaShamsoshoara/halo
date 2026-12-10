@@ -73,12 +73,14 @@ class Event:
 class Frame:
     """A keyframe: its wall-clock time, where its JPEG lives, and the labeled objects it shows.
 
-    Each object is `{"label": str, "box": [x0, y0, x1, y1]}` in 0-1000 coordinates of the frame.
+    Each object is `{"label": str, "box": [x0, y0, x1, y1]}` in 0-1000 coordinates of the frame. `full`, when set,
+    is a higher-resolution copy of the same frame that zoom crops are cut from.
     """
 
     time: float
     image: str
     objects: list[dict[str, Any]] = field(default_factory=list)
+    full: str | None = None
 
 
 @dataclass(frozen=True)

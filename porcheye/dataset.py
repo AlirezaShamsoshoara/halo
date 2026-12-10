@@ -55,6 +55,9 @@ def load_clips(dataset: str, split: str, limit: int | None = None) -> list[Clip]
             if limit is not None and len(clips) >= limit:
                 break
             clip = Clip.from_json(json.loads(line))
-            frames = [replace(frame, image=str(root / frame.image)) for frame in clip.frames]
+            frames = [
+                replace(frame, image=str(root / frame.image), full=str(root / frame.full) if frame.full else None)
+                for frame in clip.frames
+            ]
             clips.append(replace(clip, frames=frames))
     return clips

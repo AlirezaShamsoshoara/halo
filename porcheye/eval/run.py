@@ -92,7 +92,8 @@ def run_conversations(backend: Backend, conversations: list[Conversation], seed:
             request = type(request)(format_clock(frames[index].time), request.box)
             turns, _ = zoom_turns(request, frames[index].image)
             conversation.messages.extend(turns)
-            conversation.images.append(crop(conversation.images[index], request.box))
+            source = conversation.sources[index] if conversation.sources else conversation.images[index]
+            conversation.images.append(crop(source, request.box))
             still_open.append(conversation)
         open_ = still_open
 
