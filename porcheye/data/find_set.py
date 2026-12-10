@@ -219,6 +219,15 @@ def push_sets(eval_repo: str, sft_repo: str, main_sft_repo: str, replay_rows: in
 SFT_LOCAL = DATA / "datasets" / "porcheye-find-sft"
 
 
+def _save_local(rows: dict[str, list[dict]]) -> None:
+    """Save the splits with `save_to_disk`, the local layout Halo loads; images stay file paths, not embedded."""
+    from datasets import Dataset, DatasetDict  # noqa: PLC0415 - container-only
+
+    shutil.rmtree(SFT_LOCAL, ignore_errors=True)
+    DatasetDict({split: Dataset.from_list(records) for split, records in rows.items()}).save_to_disk(str(SFT_LOCAL))
+    volume.commit()
+
+
 @app.function(image=image, volumes={"/data": volume}, cpu=8, memory=32768, timeout=3 * 3600)
 def write_sft_local(replay_rows: int, seed: int = 0) -> dict:
     """The find SFT mix as local JSONL on the data volume, images as file paths, which Halo reads in place: every
@@ -243,12 +252,7 @@ def write_sft_local(replay_rows: int, seed: int = 0) -> dict:
     random.Random(seed).shuffle(replay)
     rows = {"train": _sft_records(train, crops) + replay[:replay_rows], "validation": _sft_records(val, crops)}
     random.Random(seed).shuffle(rows["train"])
-    SFT_LOCAL.mkdir(parents=True, exist_ok=True)
-    for split, records in rows.items():
-        with (SFT_LOCAL / f"{split}.jsonl").open("w") as out:
-            for record in records:
-                out.write(json.dumps(record) + "\n")
-    volume.commit()
+    _save_local(rows)
     return {split: len(records) for split, records in rows.items()} | {
         "find_zoom_demos": sum(r["zooms"] for r in rows["train"] if r["task"].startswith("find_")),
         "replay_rows": min(replay_rows, len(replay)),
