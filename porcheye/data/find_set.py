@@ -233,7 +233,7 @@ def write_sft_local(replay_rows: int, seed: int = 0) -> dict:
     """The find SFT mix as local JSONL on the data volume, images as file paths, which Halo reads in place: every
     find demonstration of the train clips plus `replay_rows` event-log and question rows of the main mix, so the
     event log is not forgotten. Pushing the same rows to the Hub embeds every image and takes hours."""
-    from porcheye.data.mix import mix_train, sft_records  # noqa: PLC0415
+    from porcheye.data.mix import mix_train, per_turn_rows, sft_records  # noqa: PLC0415
 
     volume.reload()
     crops = DATA / "crops" / "porcheye-find-sft"
@@ -250,11 +250,14 @@ def write_sft_local(replay_rows: int, seed: int = 0) -> dict:
     replay_clips = mix_train(sources, {"cct": 900, "meva": 133, "synthetic": 1400}, 2433, seed)
     replay = sft_records(replay_clips, crops / "replay")
     random.Random(seed).shuffle(replay)
-    rows = {"train": _sft_records(train, crops) + replay[:replay_rows], "validation": _sft_records(val, crops)}
+    rows = {
+        "train": per_turn_rows(_sft_records(train, crops) + replay[:replay_rows]),
+        "validation": per_turn_rows(_sft_records(val, crops)),
+    }
     random.Random(seed).shuffle(rows["train"])
     _save_local(rows)
     return {split: len(records) for split, records in rows.items()} | {
-        "find_zoom_demos": sum(r["zooms"] for r in rows["train"] if r["task"].startswith("find_")),
+        "zoom_turn_rows": sum(":turn" in r["id"] for r in rows["train"]),
         "replay_rows": min(replay_rows, len(replay)),
     }
 

@@ -4,7 +4,7 @@ from collections import Counter
 import pytest
 from PIL import Image
 
-from porcheye.data.mix import mix_train, sft_records
+from porcheye.data.mix import mix_train, per_turn_rows, sft_records
 from porcheye.schema import Clip, Event, Frame
 
 
@@ -55,3 +55,22 @@ def test_sft_records_cut_zoom_crops_into_files(tmp_path):
     assert row["zooms"] == 1 and row["images"][0] == str(frame_path)
     with Image.open(row["images"][1]) as cropped:
         assert max(cropped.size) == 512
+
+
+def test_per_turn_rows_end_each_row_on_one_assistant_turn():
+    messages = [
+        {"role": "user", "content": [{"type": "image"}, {"type": "text", "text": "find"}]},
+        {"role": "assistant", "content": '{"tool": "zoom"}'},
+        {"role": "user", "content": [{"type": "text", "text": "crop"}, {"type": "image"}]},
+        {"role": "assistant", "content": '{"answer": "x"}'},
+    ]
+    record = {
+        "id": "r",
+        "task": "find_locate",
+        "zooms": 1,
+        "messages": json.dumps(messages),
+        "images": ["f.jpg", "c.jpg"],
+    }
+    zoom, answer = per_turn_rows([record])
+    assert zoom["id"] == "r:turn0" and json.loads(zoom["messages"])[-1]["content"] == '{"tool": "zoom"}'
+    assert zoom["images"] == ["f.jpg"] and answer["images"] == ["f.jpg", "c.jpg"] and answer["id"] == "r"

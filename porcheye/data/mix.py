@@ -54,6 +54,36 @@ def materialize_images(row: dict[str, Any], crop_dir: Path) -> list[str]:
     return paths
 
 
+def per_turn_rows(records: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each record once per assistant turn, cut after that turn and trained on it alone.
+
+    Qwen3.5's template writes the empty `<think></think>` block only on the last assistant turn, and inference
+    always opens a reply with it; an earlier turn such as a zoom request renders without it, so a row that trains
+    it there teaches a context the model never meets. Train with `train_on_last_assistant_only: true`."""
+    out = []
+    for record in records:
+        messages = json.loads(record["messages"])
+        ends = [i for i, message in enumerate(messages) if message["role"] == "assistant"]
+        for turn, end in enumerate(ends):
+            prefix = messages[: end + 1]
+            shown = sum(
+                part.get("type") == "image"
+                for message in prefix
+                if isinstance(message["content"], list)
+                for part in message["content"]
+            )
+            last = turn == len(ends) - 1
+            out.append(
+                record
+                | {
+                    "id": record["id"] if last else f"{record['id']}:turn{turn}",
+                    "messages": json.dumps(prefix, ensure_ascii=False),
+                    "images": record["images"][:shown],
+                }
+            )
+    return out
+
+
 def sft_records(
     clips: Iterable[Clip], crop_dir: Path, max_questions: int = 2, zoom: bool = True
 ) -> list[dict[str, Any]]:
