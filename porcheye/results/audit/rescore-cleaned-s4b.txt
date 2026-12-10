@@ -1,0 +1,21 @@
+excluded clips: 104
+ "clips": 660,
+ "event_f1": 0.9890009165902842,
+ "false_alert_rate": 0.0,
+by_source cct: clips 290 F1 0.975 false-alert 0.0
+by_source meva: clips 92 F1 0.987 false-alert None
+by_source synthetic: clips 278 F1 0.999 false-alert 0.0
+excluded clips: 104
+ "clips": 660,
+ "event_f1": 0.9867398262459991,
+ "false_alert_rate": 0.012345679012345678,
+by_source cct: clips 290 F1 0.972 false-alert 0.16666666666666666
+by_source meva: clips 92 F1 0.990 false-alert None
+by_source synthetic: clips 278 F1 0.996 false-alert 0.0
+excluded clips: 104
+ "clips": 660,
+ "event_f1": 0.9885478699038021,
+ "false_alert_rate": 0.0,
+by_source cct: clips 290 F1 0.975 false-alert 0.0
+by_source meva: clips 92 F1 0.994 false-alert None
+by_source synthetic: clips 278 F1 0.996 false-alert 0.0

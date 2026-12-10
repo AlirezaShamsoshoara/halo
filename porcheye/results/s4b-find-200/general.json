@@ -1,0 +1,10 @@
+{
+ "mmstar": {
+  "items": 300,
+  "accuracy": 0.6266666666666667
+ },
+ "mmlu_pro": {
+  "items": 300,
+  "accuracy": 0.51
+ }
+}

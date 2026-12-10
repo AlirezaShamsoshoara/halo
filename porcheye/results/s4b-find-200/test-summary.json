@@ -1,0 +1,50 @@
+{
+ "event_f1": {
+  "mean": 0.982841185939845,
+  "std": 0.0014213638492259503
+ },
+ "event_precision": {
+  "mean": 0.9890947426689387,
+  "std": 0.001675247385736719
+ },
+ "event_recall": {
+  "mean": 0.9766666666666667,
+  "std": 0.0013074409009212354
+ },
+ "false_alert_rate": {
+  "mean": 0.003968253968253968,
+  "std": 0.005611958580845615
+ },
+ "start_mae_s": {
+  "mean": 0.2751089218072335,
+  "std": 0.0031922677313011368
+ },
+ "qa_accuracy": {
+  "mean": 0.9711232378353797,
+  "std": 0.0003215583361466878
+ },
+ "json_valid_rate": {
+  "mean": 1.0,
+  "std": 0.0
+ },
+ "efficiency": {
+  "0": {
+   "mean_completion_tokens_per_row": 142.99772623919964,
+   "mean_latency_s_per_row": 5.179452773234653,
+   "mean_zooms_per_row": 0.2328331059572533,
+   "rows_with_a_zoom": 0.2328331059572533
+  },
+  "1": {
+   "mean_completion_tokens_per_row": 143.32287403365166,
+   "mean_latency_s_per_row": 4.973297338246476,
+   "mean_zooms_per_row": 0.23237835379718053,
+   "rows_with_a_zoom": 0.23237835379718053
+  },
+  "2": {
+   "mean_completion_tokens_per_row": 143.27648931332425,
+   "mean_latency_s_per_row": 4.961454944177808,
+   "mean_zooms_per_row": 0.23465211459754434,
+   "rows_with_a_zoom": 0.23465211459754434
+  }
+ }
+}
