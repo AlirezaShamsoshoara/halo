@@ -313,6 +313,13 @@ def evaluate_vllm(
     return summary
 
 
+def _parts(content: str | list[dict]) -> list[dict]:
+    """A message's content as text and image parts, the one shape the GRPO dataset's prompt column holds."""
+    if isinstance(content, str):
+        return [{"type": "text", "text": content}]
+    return [{"type": part["type"], "text": part.get("text")} for part in content]
+
+
 @app.function(image=vllm_image, gpu="H100", volumes=VOLUMES, secrets=SECRETS, timeout=12 * 3600)
 def sample_grpo(
     model: str,
@@ -325,22 +332,31 @@ def sample_grpo(
     repo: str,
     seed: int = 0,
     forced_zooms: int = 2,
+    task: str = "log",
+    after_zoom_samples: int = 0,
 ) -> dict:
-    """Serve `model`, sample `samples` replies to `groups` training rows and push them as offline GRPO groups."""
+    """Serve `model`, sample `samples` replies to `groups` training rows and push them as offline GRPO groups.
+
+    With `task="find"` the rows are find-and-show requests from the porcheye-find train split, and
+    `after_zoom_samples` adds after-zoom groups."""
     from datasets import Dataset, Features, Image, Sequence, Value  # noqa: PLC0415 - container-only
 
     from porcheye.dataset import load_clips  # noqa: PLC0415
     from porcheye.eval.backends import VLLMBackend  # noqa: PLC0415
-    from porcheye.train.grpo_data import group_stats, sample_groups, select_rows  # noqa: PLC0415
+    from porcheye.train.grpo_data import group_stats, sample_groups, select_find_rows, select_rows  # noqa: PLC0415
 
     runs.reload()
     data.reload()
-    clips = {name: load_clips(f"/data/datasets/{name}", "train") for name in datasets}
-    items = select_rows(clips, dict(zip(datasets, weights, strict=True)), groups, question_share, seed)
+    if task == "find":
+        items = select_find_rows(load_clips("/data/datasets/porcheye-find", "train"), groups, seed)
+    else:
+        clips = {name: load_clips(f"/data/datasets/{name}", "train") for name in datasets}
+        items = select_rows(clips, dict(zip(datasets, weights, strict=True)), groups, question_share, seed)
+    crop_dir = Path("/data/crops") / repo.replace("/", "__")
     server = _serve(model, "", 32768, gpus=1)
     try:
         backend = VLLMBackend("http://localhost:8000/v1", "porcheye", temperature, 1.0, 768, workers=64)
-        built = sample_groups(backend, items, samples, seed, MAX_ZOOMS, forced_zooms)
+        built = sample_groups(backend, items, samples, seed, MAX_ZOOMS, forced_zooms, after_zoom_samples, crop_dir)
     finally:
         server.terminate()
     stats = group_stats(built)
@@ -357,16 +373,7 @@ def sample_grpo(
             "zooms": Sequence(Value("int32")),
         }
     )
-    rows = [
-        g
-        | {
-            "prompt": [
-                {"role": m["role"], "content": [{"type": c["type"], "text": c.get("text")} for c in m["content"]]}
-                for m in g["prompt"]
-            ]
-        }
-        for g in built
-    ]
+    rows = [g | {"prompt": [{"role": m["role"], "content": _parts(m["content"])} for m in g["prompt"]]} for g in built]
     Dataset.from_list(rows, features=features).push_to_hub(repo, private=True, max_shard_size="500MB")
     run = tracking.start_run(
         "grpo-data",
@@ -630,11 +637,24 @@ def grpo_data(
     temperature: float = 1.0,
     question_share: float = 0.3,
     forced_zooms: int = 2,
+    task: str = "log",
+    after_zoom_samples: int = 0,
 ) -> None:
-    names = [name.strip() for name in datasets.split(",")]
-    shares = [float(value) for value in weights.split(",")]
+    names = [name.strip() for name in datasets.split(",") if name.strip()]
+    shares = [float(value) for value in weights.split(",") if value.strip()]
     stats = sample_grpo.remote(
-        model, names, shares, groups, samples, temperature, question_share, repo, 0, forced_zooms
+        model,
+        names,
+        shares,
+        groups,
+        samples,
+        temperature,
+        question_share,
+        repo,
+        0,
+        forced_zooms,
+        task,
+        after_zoom_samples,
     )
     sys.stdout.write(json.dumps(stats, indent=1) + "\n")
 
