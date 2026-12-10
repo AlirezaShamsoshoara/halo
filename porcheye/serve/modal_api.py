@@ -2,9 +2,11 @@
 
     modal deploy porcheye/serve/modal_api.py
     POST <web url>/analyze  {"frames": [{"time": "HH:MM:SS", "image": "<base64 JPEG>"}], "question": "...", "model": "porcheye"}
+    POST <web url>/analyze  {"frames": [...], "mode": "find", "request": "Show me the package.", "model": "porcheye"}
 
 The reply carries the event log, the summary, the answer, every zoom the model asked for with its crop, and the
-latency and tokens. `model` is "porcheye" or "base", served side by side for the comparison view. Requests need
+latency and tokens. In find mode the model sees 384 px overviews, zooms into the uploaded frames, and the reply
+carries the answer and the evidence: the frame, the box and the crop of that box from the uploaded frame. `model` is "porcheye" or "base", served side by side for the comparison view. Requests need
 the `x-demo-key` header to match the `porcheye-demo` secret's DEMO_KEY. The app scales to zero when idle.
 """
 
@@ -111,6 +113,8 @@ class Demo:
         if model not in MODELS or not 2 <= len(frames) <= MAX_FRAMES:
             raise ValueError(f"model must be one of {sorted(MODELS)}, with 2 to {MAX_FRAMES} frames")
         images = [Image.open(io.BytesIO(base64.b64decode(f["image"]))).convert("RGB") for f in frames]
+        if body.get("mode") == "find":
+            return self.find(model, frames, images, (body.get("request") or "").strip())
         clip = Clip(
             "demo",
             "upload",
@@ -144,6 +148,62 @@ class Demo:
             "zooms": zooms,
             "valid": parsed.valid,
             "errors": parsed.errors,
+            "latency_s": round(time.perf_counter() - started, 2),
+            "completion_tokens": sum(t.completion_tokens or 0 for t in conversation.turns),
+        }
+
+    def find(self, model: str, frames: list[dict], images: list, request: str) -> dict:
+        """One find-and-show request through the zoom loop; raises ValueError without a request."""
+        from porcheye.eval.backends import Conversation, VLLMBackend  # noqa: PLC0415
+        from porcheye.eval.run import run_conversations  # noqa: PLC0415
+        from porcheye.find import OVERVIEW_SIDE, find_rows, parse_find  # noqa: PLC0415
+        from porcheye.schema import Clip, Frame, Question, format_clock, parse_clock  # noqa: PLC0415
+        from porcheye.zoom import crop, parse_zoom  # noqa: PLC0415
+
+        if not request:
+            raise ValueError("find mode needs a request, such as 'Show me the package.'")
+        times = [parse_clock(f["time"]) for f in frames]
+        clip = Clip(
+            "demo", "upload", "demo", "test", [Frame(t, f"frame{i}") for i, t in enumerate(times)], [],
+            [Question(request, "locate", "", {})],
+        )  # fmt: skip
+        row = find_rows(clip)[0]
+        overviews = []
+        for full in images:
+            small = full.copy()
+            small.thumbnail((OVERVIEW_SIDE, OVERVIEW_SIDE))
+            overviews.append(small)
+        conversation = Conversation(row, clip, [dict(m) for m in row["messages"]], overviews, sources=images)
+        backend = VLLMBackend(f"http://localhost:{PORTS[model]}/v1", model, 0.0, 1.0, 768, workers=1)
+        started = time.perf_counter()
+        run_conversations(backend, [conversation], seed=0, max_zooms=MAX_ZOOMS)
+
+        def jpeg(picture) -> str:  # noqa: ANN001 - a PIL image
+            buffer = io.BytesIO()
+            picture.save(buffer, format="JPEG", quality=88)
+            return base64.b64encode(buffer.getvalue()).decode()
+
+        zooms = []
+        for turn, cut in zip(conversation.turns[:-1], conversation.images[len(frames) :], strict=False):
+            asked = parse_zoom(turn.text)
+            zooms.append({"time": asked.time, "box": list(asked.box), "crop": jpeg(cut)})
+        found = parse_find(conversation.turns[-1].text)
+        evidence = None
+        stamps = [format_clock(t) for t in times]
+        if found["box"] is not None and found["time"] in stamps:
+            index = stamps.index(found["time"])
+            evidence = {
+                "time": found["time"],
+                "box": found["box"],
+                "crop": jpeg(crop(images[index], tuple(found["box"]))),
+            }
+        return {
+            "model": model,
+            "mode": "find",
+            "answer": found["answer"],
+            "evidence": evidence,
+            "zooms": zooms,
+            "valid": found["valid"],
             "latency_s": round(time.perf_counter() - started, 2),
             "completion_tokens": sum(t.completion_tokens or 0 for t in conversation.turns),
         }
