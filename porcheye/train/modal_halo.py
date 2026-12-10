@@ -417,6 +417,41 @@ def evaluate_in_halo_image(args: list[str], tag: str) -> dict:
     }
 
 
+@app.function(image=vllm_image, gpu="H100", volumes=VOLUMES, secrets=SECRETS, timeout=8 * 3600)
+def evaluate_find_vllm(model: str, dataset: str, tag: str, split: str, seeds: list[int]) -> dict:
+    """Serve `model` and score it on the find-and-show set, one report per seed plus their mean."""
+    runs.reload()
+    server = _serve(model, "", 32768, gpus=1)
+    out_dir = RUNS / "evals" / tag
+    out_dir.mkdir(parents=True, exist_ok=True)
+    reports = {}
+    try:
+        for seed in seeds:
+            out = out_dir / f"find-{split}-seed{seed}.json"
+            command = [
+                sys.executable, "-m", "porcheye.eval.run", "--task", "find", "--backend", "vllm", "--model", "porcheye",
+                "--dataset", dataset, "--split", split, "--seed", str(seed), "--workers", "32",
+                "--wandb-run", f"{tag}-find-{split}-seed{seed}", "--out", str(out),
+                "--predictions", str(out_dir / f"find-{split}-seed{seed}.predictions.jsonl"),
+            ]  # fmt: skip
+            if _run_logged(command, out_dir / f"find-{split}-seed{seed}.log") != 0:
+                raise SystemExit(f"find eval seed {seed} failed; see evals/{tag} on the porcheye-runs volume")
+            reports[seed] = json.loads(out.read_text())
+    finally:
+        server.terminate()
+        runs.commit()
+    summary = {}
+    for group in ("overall", "small_targets", "large_targets"):
+        for key in reports[seeds[0]][group]:
+            values = [r[group][key] for r in reports.values() if r[group][key] is not None]
+            if values and key != "rows":
+                summary[f"{group}/{key}"] = {"mean": statistics.mean(values), "std": statistics.pstdev(values)}
+    summary["rows"] = reports[seeds[0]]["overall"]["rows"]
+    (out_dir / f"find-{split}-summary.json").write_text(json.dumps(summary, indent=1))
+    runs.commit()
+    return summary
+
+
 API_SECRETS = [*SECRETS, modal.Secret.from_name("nebius"), modal.Secret.from_name("openrouter")]
 API_BASES = {"nebius": "https://api.tokenfactory.nebius.com/v1", "openrouter": "https://openrouter.ai/api/v1"}
 API_KEYS = {"nebius": "NEBIUS_API_KEY", "openrouter": "OPENROUTER_API_KEY"}
@@ -618,3 +653,11 @@ def evaluate_judges_way(tag: str, args: str) -> None:
 @app.local_entrypoint()
 def publish_model(merged: str, repo: str) -> None:
     sys.stdout.write(push_model.remote(merged, repo) + "\n")
+
+
+@app.local_entrypoint()
+def evaluate_find(
+    model: str, tag: str, dataset: str = "Crashbandicoote2/porcheye-find", split: str = "test", seeds: str = "0"
+) -> None:
+    summary = evaluate_find_vllm.remote(model, dataset, tag, split, [int(s) for s in seeds.split(",")])
+    sys.stdout.write(json.dumps(summary, indent=1) + "\n")
