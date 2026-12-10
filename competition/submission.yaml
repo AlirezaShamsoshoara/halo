@@ -31,10 +31,10 @@ track: "ft-hf"
 partner_tracks: ["modal", "nebius", "openrouter", "lovable"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: "PorchEye: Qwen3.5-9B post-trained with Halo to log home-camera events"
+title: "PorchEye: Qwen3.5-9B post-trained with Halo to log home-camera events and show what it saw"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "A vision-language model that reads 8 to 16 timestamped keyframes from a fixed home or security camera and writes a JSON event log (people arriving and leaving, packages delivered and picked up, mail, vehicles, animals with species), a summary and question answers. Qwen3.5-9B is LoRA-tuned with Halo SFT on 7,299 rows from synthetic doorsteps (Qwen-Image edits), Caltech Camera Traps and MEVA. Offline GRPO was tried on top and did not beat the SFT checkpoint on validation. Code in porcheye/; Halo itself is unchanged."
+description: "A vision-language model that reads 8 to 16 timestamped keyframes from a fixed home or security camera, writes a JSON event log (people arriving and leaving, packages delivered and picked up, mail, vehicles, animals with species) with a summary and question answers, and on request shows the keyframe and box that answer it, zooming into the full-resolution frame when a target is small. Qwen3.5-9B is LoRA-tuned with Halo in three stages: event-log SFT on 7,299 rows from synthetic doorsteps (Qwen-Image edits), Caltech Camera Traps and MEVA; find-and-show SFT with zoom demonstrations; offline GRPO rewarded by box overlap. Code in porcheye/; Halo itself is unchanged."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -55,7 +55,7 @@ base_commit: "d18283633f241412d888c2d9a3c3858698be38bd"
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
   command: "bash porcheye/eval/serve_and_eval.sh Crashbandicoote2/porcheye-qwen3.5-9b /tmp/porcheye-eval.json --seed 0"       # ONE command that reproduces your result
-  config: "porcheye/recipes/sft-qwen3.5-9b-lora.yaml"        # path of the configuration it uses, if any
+  config: "porcheye/recipes/grpo-qwen3.5-9b-lora.yaml"        # path of the configuration it uses, if any
   gpus: 1           # GPUs it needs, 1 to 8, on one node
   hardware: "H100"      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
   minutes: 15     # how long the command takes on that hardware
@@ -71,7 +71,7 @@ result:
   metric: "event F1 on the PorchEye test set (733 clips)"        # what you measured, for example "tokens per second per GPU" or "task success"
   unit: "F1, 0 to 1"
   baseline: 0.797    # headline number WITHOUT your change (base commit, or the base model)
-  value: 0.952       # the same WITH it
+  value: 0.9828       # the same WITH it
   repeats: 3     # how many times you measured each side. At least 3.
   seed: 42
   conditions: "Mean of eval seeds 0, 1 and 2; vLLM 0.32.0 on one H100, temperature 0.6, top_p 0.95, up to 768 new tokens, up to 2 zooms per clip; 2 question rows per clip; events match by type within 15 s of the true start. Training seed 42."    # anything else that fixes the measurement: batch size, context length, sampling settings
@@ -80,17 +80,22 @@ result:
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
   # and 128k.
   points:        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
-    - {label: "event precision, 3 seeds", baseline: 0.785, value: 0.990}
-    - {label: "event recall, 3 seeds", baseline: 0.809, value: 0.918}
-    - {label: "false-alarm rate on quiet clips, 3 seeds", baseline: 0.242, value: 0.0}
-    - {label: "start-time error in seconds, 3 seeds", baseline: 1.19, value: 0.25}
-    - {label: "questions answered correctly, 3 seeds", baseline: 0.854, value: 0.959}
+    - {label: "event precision, 3 seeds", baseline: 0.785, value: 0.989}
+    - {label: "event recall, 3 seeds", baseline: 0.809, value: 0.9766}
+    - {label: "false-alarm rate on quiet clips, 3 seeds", baseline: 0.242, value: 0.004}
+    - {label: "start-time error in seconds, 3 seeds", baseline: 1.19, value: 0.276}
+    - {label: "questions answered correctly, 3 seeds", baseline: 0.854, value: 0.971}
     - {label: "valid JSON replies, 3 seeds", baseline: 0.991, value: 1.0}
-    - {label: "event F1, synthetic test clips, seed 0", baseline: 0.722, value: 0.969}
-    - {label: "event F1, Caltech Camera Traps test clips, seed 0", baseline: 0.894, value: 0.962}
-    - {label: "event F1, MEVA test clips, seed 0", baseline: 0.866, value: 0.844}
-    - {label: "MMStar accuracy, 300 items", baseline: 0.633, value: 0.663}
-    - {label: "MMLU-Pro accuracy, 300 items", baseline: 0.523, value: 0.517}
+    - {label: "event F1, synthetic test clips, seed 0", baseline: 0.722, value: 0.9965}
+    - {label: "event F1, Caltech Camera Traps test clips, seed 0", baseline: 0.894, value: 0.9735}
+    - {label: "event F1, MEVA test clips, seed 0", baseline: 0.866, value: 0.9476}
+    - {label: "event F1 on the 660 test clips an independent judge (GLM-5.4) did not flag, 3 seeds", baseline: 0.8188, value: 0.9880}
+    - {label: "find and show: box hit (IoU at least 0.5 in the named frame), 504 requests, 3 seeds", baseline: 0.2127, value: 0.5293}
+    - {label: "find and show: mean IoU, 3 seeds", baseline: 0.2789, value: 0.5151}
+    - {label: "find and show: species right on identify requests, 3 seeds", baseline: 0.5391, value: 0.818}
+    - {label: "find and show: box hit on targets under 1% of the frame, 3 seeds", baseline: 0.039, value: 0.1861}
+    - {label: "MMStar accuracy, 300 items", baseline: 0.633, value: 0.6266}
+    - {label: "MMLU-Pro accuracy, 300 items", baseline: 0.523, value: 0.51}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -115,8 +120,8 @@ optimization:
 finetune:
   checkpoint: "https://huggingface.co/Crashbandicoote2/porcheye-qwen3.5-9b"        # HuggingFace repo with your checkpoint or adapter. Private while you work;
                         # make it public for your final submission.
-  recipe: "porcheye/recipes/sft-qwen3.5-9b-lora.yaml"            # path of the Halo config you trained with
-  command: "modal run porcheye/train/modal_halo.py::train --config porcheye/recipes/sft-qwen3.5-9b-lora.yaml --dataset Crashbandicoote2/porcheye-sft --run-name s1-qwen-sft --gpu H100 (runs python scripts/training/sft.py on that recipe in public.ecr.aws/whitecircle/halo:hopper-1.3.0; the submitted model is its checkpoint-460, 1 epoch)"           # the training command you ran. Its seed goes in result.seed.
+  recipe: "porcheye/recipes/grpo-qwen3.5-9b-lora.yaml"            # path of the Halo config you trained with
+  command: "Three Halo runs through modal run porcheye/train/modal_halo.py::train, each in public.ecr.aws/whitecircle/halo:hopper-1.3.0 on one H100: (1) --config porcheye/recipes/sft-qwen3.5-9b-lora.yaml --dataset Crashbandicoote2/porcheye-sft --run-name s1-qwen-sft (python scripts/training/sft.py; checkpoint-460, 1 epoch, merged); (2) the same recipe with --dataset Crashbandicoote2/porcheye-find-sft --run-name s3b-qwen-find-sft --overrides '--model_name_or_path=<merged s1> --learning_rate=5e-5 --num_train_epochs=1' (checkpoint-435, merged); (3) --script grpo-offline --config porcheye/recipes/grpo-qwen3.5-9b-lora.yaml --dataset Crashbandicoote2/porcheye-find-grpo --run-name s4b-qwen-find-grpo --max-steps 300 --overrides '--model_name_or_path=<merged s3b> --kl_beta=0.0 --learning_rate=3e-5 --max_completion_length=512' (python scripts/training/grpo/offline.py; checkpoint-200, merged and submitted)"           # the training command you ran. Its seed goes in result.seed.
   dataset: "https://huggingface.co/datasets/Crashbandicoote2/porcheye-sft"           # where your FULL training dataset is, on HuggingFace
   dataset_code: "porcheye/"      # path of the code that generated it
   generated_with: ["Modal: Qwen/Qwen-Image", "Modal: Qwen/Qwen-Image-Edit-2511 with lightx2v/Qwen-Image-Edit-2511-Lightning", "OpenRouter: google/gemini-3.8-flash (frame verification only)", "Modal: PekingU/rtdetr_r50vd (MEVA person counts)"]    # models that generated the data, each as "<service>: <model>"

@@ -267,6 +267,66 @@ def sft_local(replay_rows: int = 2500) -> None:
     sys.stdout.write(json.dumps(write_sft_local.remote(replay_rows), indent=1) + "\n")
 
 
+@app.function(
+    image=image, volumes={"/data": volume}, secrets=SECRETS, cpu=8, memory=16384, timeout=6 * 3600, nonpreemptible=True
+)
+def publish_raw(find_repo: str, sft_repo: str) -> dict:
+    """Upload the find set (every split, overview frames and zoom sources) and the find SFT mix as plain files: the
+    mix as JSONL whose image paths are relative to the repo, next to a copy of every image it names. Embedding the
+    images in parquet instead takes hours."""
+    from datasets import load_from_disk  # noqa: PLC0415 - container-only
+    from huggingface_hub import HfApi  # noqa: PLC0415
+
+    volume.reload()
+    api = HfApi()
+    (OUT / "README.md").write_text(
+        "# PorchEye find-and-show set\n\nMade for the White Circle Halo Competition. Each clip carries find questions "
+        "(locate, identify, absent) with the true boxes per keyframe. `*.jpg` frames are the 384 px overview the model "
+        "sees and `*.full.jpg` the full-resolution copies zoom crops come from. Train clips come from the train splits "
+        "of porcheye-sft's sources; val and test are clips of porcheye-eval. Sources and licenses as in porcheye-eval.\n"
+    )
+    api.create_repo(find_repo, repo_type="dataset", private=True, exist_ok=True)
+    api.upload_folder(repo_id=find_repo, repo_type="dataset", folder_path=str(OUT), commit_message="Find set")
+
+    staging = DATA / "staging" / sft_repo.replace("/", "__")
+    shutil.rmtree(staging, ignore_errors=True)
+    mix = load_from_disk(str(SFT_LOCAL))
+    counts = {}
+    for split in mix:
+        rows = []
+        for row in mix[split]:
+            images = []
+            for path in row["images"]:
+                relative = Path("images") / Path(path).relative_to(DATA)
+                target = staging / relative
+                if not target.exists():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(path, target)
+                images.append(str(relative))
+            rows.append(row | {"images": images})
+        (staging / f"{split}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        counts[split] = len(rows)
+    (staging / "README.md").write_text(
+        "# PorchEye find SFT mix\n\nMade for the White Circle Halo Competition: the rows of the second training stage. "
+        "Find-and-show demonstrations (a zoom on targets under 4% of the frame, then the answer), split into one row per "
+        "assistant turn, plus 2,500 event-log rows replayed from porcheye-sft. `messages` is JSON text; `images` are paths "
+        "into `images/`, one per image placeholder in order.\n"
+    )
+    api.create_repo(sft_repo, repo_type="dataset", private=True, exist_ok=True)
+    stale = [f for f in api.list_repo_files(sft_repo, repo_type="dataset") if f.startswith("data/")]
+    if stale:  # parquet shards of an interrupted embedded push
+        api.delete_files(sft_repo, stale, repo_type="dataset", commit_message="Drop an interrupted parquet push")
+    api.upload_folder(repo_id=sft_repo, repo_type="dataset", folder_path=str(staging), commit_message="Find SFT mix")
+    return counts
+
+
+@app.local_entrypoint()
+def publish(
+    find_repo: str = "Crashbandicoote2/porcheye-find", sft_repo: str = "Crashbandicoote2/porcheye-find-sft"
+) -> None:
+    sys.stdout.write(json.dumps(publish_raw.remote(find_repo, sft_repo), indent=1) + "\n")
+
+
 @app.local_entrypoint()
 def build(eval_dataset: str = "Crashbandicoote2/porcheye-eval", seed: int = 0) -> None:
     sys.stdout.write(json.dumps(build_set.remote(eval_dataset, seed), indent=1) + "\n")
