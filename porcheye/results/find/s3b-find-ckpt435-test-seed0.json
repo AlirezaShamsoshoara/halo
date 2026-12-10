@@ -1,0 +1,89 @@
+{
+  "config": {
+    "model": "porcheye",
+    "adapter": null,
+    "chat_template": null,
+    "dataset": "/data/datasets/porcheye-find",
+    "split": "test",
+    "task": "find",
+    "seed": 0,
+    "backend": "vllm",
+    "base_url": "http://localhost:8000/v1",
+    "api_key_env": null,
+    "extra_body": null,
+    "temperature": 0.6,
+    "top_p": 0.95,
+    "max_new_tokens": 768,
+    "max_questions": 2,
+    "limit": null,
+    "per_source": null,
+    "max_frames": null,
+    "max_zooms": 2,
+    "workers": 32,
+    "batch_size": 8,
+    "wandb_run": "s3b-find-ckpt435-find-test-seed0",
+    "wandb_examples": 48
+  },
+  "overall": {
+    "rows": 504,
+    "valid_rate": 1.0,
+    "hit_rate": 0.5167364016736402,
+    "mean_iou": 0.504405193245722,
+    "frame_accuracy": 0.9560669456066946,
+    "species_accuracy": 0.8520408163265306,
+    "absent_accuracy": 1.0,
+    "zoom_rate": 0.5396825396825397
+  },
+  "small_targets": {
+    "rows": 77,
+    "valid_rate": 1.0,
+    "hit_rate": 0.3116883116883117,
+    "mean_iou": 0.358898336096814,
+    "frame_accuracy": 0.8311688311688312,
+    "species_accuracy": 0.7142857142857143,
+    "absent_accuracy": null,
+    "zoom_rate": 0.8831168831168831
+  },
+  "large_targets": {
+    "rows": 401,
+    "valid_rate": 1.0,
+    "hit_rate": 0.5561097256857855,
+    "mean_iou": 0.5323454126982554,
+    "frame_accuracy": 0.9800498753117207,
+    "species_accuracy": 0.8626373626373627,
+    "absent_accuracy": null,
+    "zoom_rate": 0.5087281795511222
+  },
+  "by_source": {
+    "cct": {
+      "rows": 157,
+      "valid_rate": 1.0,
+      "hit_rate": 0.7961783439490446,
+      "mean_iou": 0.6689371739196933,
+      "frame_accuracy": 0.9363057324840764,
+      "species_accuracy": 0.8152866242038217,
+      "absent_accuracy": null,
+      "zoom_rate": 0.535031847133758
+    },
+    "meva": {
+      "rows": 110,
+      "valid_rate": 1.0,
+      "hit_rate": 0.4636363636363636,
+      "mean_iou": 0.47873647158318056,
+      "frame_accuracy": 0.9090909090909091,
+      "species_accuracy": null,
+      "absent_accuracy": null,
+      "zoom_rate": 0.9181818181818182
+    },
+    "synthetic": {
+      "rows": 237,
+      "valid_rate": 1.0,
+      "hit_rate": 0.33649289099526064,
+      "mean_iou": 0.395362721288689,
+      "frame_accuracy": 0.995260663507109,
+      "species_accuracy": 1.0,
+      "absent_accuracy": 1.0,
+      "zoom_rate": 0.3670886075949367
+    }
+  }
+}
