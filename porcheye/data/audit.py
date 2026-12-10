@@ -91,9 +91,12 @@ def run(dataset: str, splits: list[str], per_source: int, workers: int) -> dict:
     volume.reload()
     done = {}
     if REPORT.exists():
-        done = {r["id"]: r for r in map(json.loads, REPORT.read_text().splitlines())}
+        done = {
+            r["id"]: r for r in map(json.loads, REPORT.read_text().splitlines()) if r.get("parsed")
+        }  # retry unparsed
+    # The judge reasons before it answers; a reply cut short of its JSON comes back empty, so leave it room.
     backend = VLLMBackend(
-        NEBIUS, JUDGE, 0.0, 1.0, 3000, workers=1, timeout_s=600, api_key=os.environ["NEBIUS_API_KEY"]
+        NEBIUS, JUDGE, 0.0, 1.0, 12000, workers=1, timeout_s=900, api_key=os.environ["NEBIUS_API_KEY"]
     )
     todo = []
     for split in splits:
@@ -121,7 +124,11 @@ def run(dataset: str, splits: list[str], per_source: int, workers: int) -> dict:
                 out.flush()
                 volume.commit()
     volume.commit()
-    rows = [json.loads(line) for line in REPORT.read_text().splitlines()]
+    latest: dict[str, dict] = {}
+    for row in map(json.loads, REPORT.read_text().splitlines()):
+        if row.get("parsed") or row["id"] not in latest:
+            latest[row["id"]] = row
+    rows = list(latest.values())
     summary: dict = {}
     for row in rows:
         key = f"{row['split']}/{row['source']}"
@@ -135,3 +142,12 @@ def run(dataset: str, splits: list[str], per_source: int, workers: int) -> dict:
 @app.local_entrypoint()
 def main(dataset: str, splits: str = "test,val", per_source: int = 0, workers: int = 6) -> None:
     sys.stdout.write(json.dumps(run.remote(dataset, splits.split(","), per_source, workers), indent=1) + "\n")
+
+
+def flagged_ids(report: Path = REPORT) -> frozenset[str]:
+    """Clips the audit flagged, by their latest parsed verdict."""
+    latest: dict[str, dict] = {}
+    for row in map(json.loads, report.read_text().splitlines()):
+        if row.get("parsed"):
+            latest[row["id"]] = row
+    return frozenset(clip_id for clip_id, row in latest.items() if row["flagged"])

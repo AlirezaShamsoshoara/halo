@@ -22,9 +22,15 @@ from porcheye.schema import parse_output
 
 
 def rescore(
-    predictions: Path, dataset: str, split: str, per_source: int | None, max_frames: int | None
+    predictions: Path,
+    dataset: str,
+    split: str,
+    per_source: int | None,
+    max_frames: int | None,
+    exclude: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
-    clips = load_clips(dataset, split)
+    """Event-log scores of saved replies on the selected clips, leaving out the clips in `exclude`."""
+    clips = [clip for clip in load_clips(dataset, split) if clip.id not in exclude]
     if max_frames:
         clips = [clip for clip in clips if len(clip.frames) <= max_frames]
     if per_source:

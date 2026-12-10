@@ -543,13 +543,20 @@ def evaluate_api(
 
 
 @app.function(image=api_image, volumes=VOLUMES, secrets=SECRETS, timeout=3600)
-def rescore_run(tag: str, dataset: str, split: str, seed: int, per_source: int, max_frames: int) -> dict:
-    """The saved predictions of an eval run, scored again on the hosted-comparison subset."""
-    from porcheye.eval.rescore import rescore  # noqa: PLC0415 - only this function needs the eval package
+def rescore_run(
+    tag: str, dataset: str, split: str, seed: int, per_source: int, max_frames: int, exclude_audit: bool = False
+) -> dict:
+    """The saved predictions of an eval run, scored again on a subset; `exclude_audit` drops the clips the
+    ground-truth audit flagged."""
+    from porcheye.data.audit import flagged_ids  # noqa: PLC0415 - only this function needs the audit
+    from porcheye.eval.rescore import rescore  # noqa: PLC0415
 
     runs.reload()
+    data.reload()
     predictions = RUNS / "evals" / tag / f"{split}-seed{seed}.predictions.jsonl"
-    return rescore(predictions, dataset, split, per_source or None, max_frames or None)
+    exclude = flagged_ids() if exclude_audit else frozenset()
+    report = rescore(predictions, dataset, split, per_source or None, max_frames or None, exclude)
+    return report | {"excluded_clips": len(exclude)}
 
 
 @app.local_entrypoint()
@@ -612,11 +619,20 @@ def evaluate_hosted(
 
 @app.local_entrypoint()
 def rescore(
-    tag: str, dataset: str, split: str = "test", seed: int = 0, per_source: int = 80, breakdown: bool = False
+    tag: str,
+    dataset: str,
+    split: str = "test",
+    seed: int = 0,
+    per_source: int = 80,
+    breakdown: bool = False,
+    exclude_audit: bool = False,
 ) -> None:
     """The run's event-log scores on the hosted-comparison subset, or with `--per-source 0` on every clip;
-    `--breakdown` adds per-source and per-template F1, false alerts and clip counts."""
-    report = rescore_run.remote(tag, dataset, split, seed, per_source, HOSTED_MAX_FRAMES if per_source else 0)
+    `--breakdown` adds per-source and per-template F1, false alerts and clip counts, and `--exclude-audit` leaves
+    out the clips the ground-truth audit flagged."""
+    max_frames = HOSTED_MAX_FRAMES if per_source else 0
+    report = rescore_run.remote(tag, dataset, split, seed, per_source, max_frames, exclude_audit)
+    sys.stdout.write(f"excluded clips: {report['excluded_clips']}\n")
     sys.stdout.write(json.dumps({k: v for k, v in report["overall"].items() if k != "per_type"}, indent=1) + "\n")
     if breakdown:
         for group in ("by_source", "by_template"):
