@@ -29,12 +29,14 @@ def rescore(
     max_frames: int | None,
     exclude: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
-    """Event-log scores of saved replies on the selected clips, leaving out the clips in `exclude`."""
-    clips = [clip for clip in load_clips(dataset, split) if clip.id not in exclude]
+    """Event-log scores of saved replies on the selected clips, leaving out the clips in `exclude` after the
+    selection, so a run scored on a draw keeps its draw."""
+    clips = load_clips(dataset, split)
     if max_frames:
         clips = [clip for clip in clips if len(clip.frames) <= max_frames]
     if per_source:
         clips = per_source_sample(clips, per_source)
+    clips = [clip for clip in clips if clip.id not in exclude]
     replies = {}
     for line in predictions.read_text(encoding="utf-8").splitlines():
         record = json.loads(line)
