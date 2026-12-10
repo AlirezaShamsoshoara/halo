@@ -73,7 +73,12 @@ def parse_audit(text: str) -> dict:
     return {"parsed": True, "flagged": any(findings.values()), **findings, "notes": str(payload.get("notes") or "")}
 
 
-@app.function(image=image, volumes={"/data": volume}, secrets=[modal.Secret.from_name("nebius")], timeout=8 * 3600)
+@app.function(
+    image=image,
+    volumes={"/data": volume},
+    secrets=[modal.Secret.from_name("nebius"), modal.Secret.from_name("huggingface")],
+    timeout=8 * 3600,
+)
 def run(dataset: str, splits: list[str], per_source: int, workers: int) -> dict:
     import os  # noqa: PLC0415 - the key is read in the container only
 
