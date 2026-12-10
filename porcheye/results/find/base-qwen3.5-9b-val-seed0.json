@@ -1,0 +1,79 @@
+{
+  "config": {
+    "model": "porcheye",
+    "adapter": null,
+    "chat_template": null,
+    "dataset": "/data/datasets/porcheye-find",
+    "split": "val",
+    "task": "find",
+    "seed": 0,
+    "backend": "vllm",
+    "base_url": "http://localhost:8000/v1",
+    "api_key_env": null,
+    "extra_body": null,
+    "temperature": 0.6,
+    "top_p": 0.95,
+    "max_new_tokens": 768,
+    "max_questions": 2,
+    "limit": null,
+    "per_source": null,
+    "max_frames": null,
+    "max_zooms": 2,
+    "workers": 32,
+    "batch_size": 8,
+    "wandb_run": "base-qwen3.5-9b-find-val-seed0",
+    "wandb_examples": 48
+  },
+  "overall": {
+    "rows": 298,
+    "valid_rate": 1.0,
+    "hit_rate": 0.2971014492753623,
+    "mean_iou": 0.3480068695876272,
+    "frame_accuracy": 0.9202898550724637,
+    "species_accuracy": 0.5658914728682171,
+    "absent_accuracy": 0.8636363636363636,
+    "zoom_rate": 0.0
+  },
+  "small_targets": {
+    "rows": 8,
+    "valid_rate": 1.0,
+    "hit_rate": 0.0,
+    "mean_iou": 0.09076881511749359,
+    "frame_accuracy": 0.625,
+    "species_accuracy": 0.0,
+    "absent_accuracy": null,
+    "zoom_rate": 0.0
+  },
+  "large_targets": {
+    "rows": 268,
+    "valid_rate": 1.0,
+    "hit_rate": 0.30597014925373134,
+    "mean_iou": 0.355685617482258,
+    "frame_accuracy": 0.9291044776119403,
+    "species_accuracy": 0.5793650793650794,
+    "absent_accuracy": null,
+    "zoom_rate": 0.0
+  },
+  "by_source": {
+    "cct": {
+      "rows": 104,
+      "valid_rate": 1.0,
+      "hit_rate": 0.4519230769230769,
+      "mean_iou": 0.4493198786141267,
+      "frame_accuracy": 0.9134615384615384,
+      "species_accuracy": 0.5,
+      "absent_accuracy": null,
+      "zoom_rate": 0.0
+    },
+    "synthetic": {
+      "rows": 194,
+      "valid_rate": 1.0,
+      "hit_rate": 0.20348837209302326,
+      "mean_iou": 0.2867478408739298,
+      "frame_accuracy": 0.9244186046511628,
+      "species_accuracy": 0.84,
+      "absent_accuracy": 0.8636363636363636,
+      "zoom_rate": 0.0
+    }
+  }
+}

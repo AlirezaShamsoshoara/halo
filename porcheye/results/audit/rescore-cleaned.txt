@@ -1,0 +1,102 @@
+== base-qwen3.5-9b seed 0 full-cleaned
+excluded clips: 104
+ "clips": 660,
+ "event_precision": 0.8049426301853486,
+ "event_recall": 0.8313582497721057,
+ "event_f1": 0.8179372197309417,
+ "start_mae_s": 1.0876020690109032,
+ "false_alert_rate": 0.2345679012345679,
+ "json_valid_rate": 0.9954545454545455,
+ "species_accuracy": 0.6880952380952381,
+by_source cct: clips 290 F1 0.899 false-alert 0.3333333333333333
+by_source meva: clips 92 F1 0.907 false-alert None
+by_source synthetic: clips 278 F1 0.738 false-alert 0.22666666666666666
+== base-qwen3.5-9b seed 1 full-cleaned
+excluded clips: 104
+ "clips": 660,
+ "event_precision": 0.8048780487804879,
+ "event_recall": 0.8422971741112124,
+ "event_f1": 0.823162583518931,
+ "start_mae_s": 1.1164566055792708,
+ "false_alert_rate": 0.2222222222222222,
+ "json_valid_rate": 0.9939393939393939,
+ "species_accuracy": 0.6282973621103117,
+by_source cct: clips 290 F1 0.892 false-alert 0.16666666666666666
+by_source meva: clips 92 F1 0.916 false-alert None
+by_source synthetic: clips 278 F1 0.751 false-alert 0.22666666666666666
+== base-qwen3.5-9b seed 2 full-cleaned
+excluded clips: 104
+ "clips": 660,
+ "event_precision": 0.8040780141843972,
+ "event_recall": 0.8268003646308113,
+ "event_f1": 0.8152808988764044,
+ "start_mae_s": 1.1309953945697655,
+ "false_alert_rate": 0.2222222222222222,
+ "json_valid_rate": 0.990909090909091,
+ "species_accuracy": 0.6618705035971223,
+by_source cct: clips 290 F1 0.894 false-alert 0.3333333333333333
+by_source meva: clips 92 F1 0.912 false-alert None
+by_source synthetic: clips 278 F1 0.735 false-alert 0.21333333333333335
+== s1-ckpt460 seed 0 full-cleaned
+excluded clips: 104
+ "clips": 660,
+ "event_precision": 0.990234375,
+ "event_recall": 0.9243391066545124,
+ "event_f1": 0.9561527581329562,
+ "start_mae_s": 0.25270343733957135,
+ "false_alert_rate": 0.0,
+ "json_valid_rate": 1.0,
+ "species_accuracy": 0.875,
+by_source cct: clips 290 F1 0.963 false-alert 0.0
+by_source meva: clips 92 F1 0.871 false-alert None
+by_source synthetic: clips 278 F1 0.973 false-alert 0.0
+== s1-ckpt460 seed 1 full-cleaned
+excluded clips: 104
+ "clips": 660,
+ "event_precision": 0.9912195121951219,
+ "event_recall": 0.92616226071103,
+ "event_f1": 0.9575871819038643,
+ "start_mae_s": 0.23172887332601552,
+ "false_alert_rate": 0.0,
+ "json_valid_rate": 1.0,
+ "species_accuracy": 0.8795454545454545,
+by_source cct: clips 290 F1 0.966 false-alert 0.0
+by_source meva: clips 92 F1 0.875 false-alert None
+by_source synthetic: clips 278 F1 0.973 false-alert 0.0
+== s1-ckpt460 seed 2 full-cleaned
+excluded clips: 104
+ "clips": 660,
+ "event_precision": 0.9902439024390244,
+ "event_recall": 0.9252506836827712,
+ "event_f1": 0.9566446748350612,
+ "start_mae_s": 0.2549973368986935,
+ "false_alert_rate": 0.0,
+ "json_valid_rate": 1.0,
+ "species_accuracy": 0.8798185941043084,
+by_source cct: clips 290 F1 0.963 false-alert 0.0
+by_source meva: clips 92 F1 0.879 false-alert None
+by_source synthetic: clips 278 F1 0.972 false-alert 0.0
+== base-qwen3.5-9b hosted-subset-cleaned
+excluded clips: 104
+ "clips": 218,
+ "event_f1": 0.8381742738589212,
+ "false_alert_rate": 0.15,
+ "species_accuracy": 0.6851851851851852,
+== s1-ckpt460 hosted-subset-cleaned
+excluded clips: 104
+ "clips": 218,
+ "event_f1": 0.9384164222873901,
+ "false_alert_rate": 0.0,
+ "species_accuracy": 0.8715596330275229,
+== hosted-nebius-qwen3.8-27b hosted-subset-cleaned
+excluded clips: 104
+ "clips": 218,
+ "event_f1": 0.9432918395573996,
+ "false_alert_rate": 0.05,
+ "species_accuracy": 0.6037735849056604,
+== hosted-openrouter-gemini-3.8-flash hosted-subset-cleaned
+excluded clips: 104
+ "clips": 218,
+ "event_f1": 0.9635854341736695,
+ "false_alert_rate": 0.0,
+ "species_accuracy": 0.7678571428571429,
