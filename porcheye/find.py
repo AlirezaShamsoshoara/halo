@@ -40,7 +40,7 @@ ANIMALS = ("opossum", "rabbit", "cat", "deer", "bird", "raccoon", "coyote", "bob
            "fox", "skunk", "mountain lion")  # fmt: skip
 _REQUESTS = {
     "package": ("Show me the package.", "Where is the package?", "Was a box left at the door? Show me."),
-    "person": ("Show me the person.", "Who came to the door? Show me where.", "Show me the visitor."),
+    "person": ("Show me the person.", "Who came to the door? Show me where.", "Show me the person who came by."),
     "vehicle": ("Show me the car.", "Show me the vehicle in the driveway."),
     "bag": ("Show me the bag.", "Where is the bag?"),
 }
