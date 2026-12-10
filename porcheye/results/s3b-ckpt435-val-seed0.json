@@ -1,0 +1,218 @@
+{
+  "config": {
+    "model": "porcheye",
+    "adapter": null,
+    "chat_template": null,
+    "dataset": "Crashbandicoote2/porcheye-eval",
+    "split": "val",
+    "task": "log",
+    "seed": 0,
+    "backend": "vllm",
+    "base_url": "http://localhost:8000/v1",
+    "api_key_env": null,
+    "extra_body": null,
+    "temperature": 0.6,
+    "top_p": 0.95,
+    "max_new_tokens": 768,
+    "max_questions": 2,
+    "limit": null,
+    "per_source": null,
+    "max_frames": null,
+    "max_zooms": 2,
+    "workers": 32,
+    "batch_size": 8,
+    "wandb_run": "s3b-ckpt435-val-seed0",
+    "wandb_examples": 48
+  },
+  "overall": {
+    "clips": 294,
+    "event_precision": 0.9871559633027523,
+    "event_recall": 0.9889705882352942,
+    "event_f1": 0.9880624426078971,
+    "event_f1_ci95": [
+      0.9816849816849818,
+      0.9944341372912802
+    ],
+    "event_macro_f1": 0.9954934861123055,
+    "per_type": {
+      "person_arrives": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 117
+      },
+      "person_leaves": {
+        "precision": 0.9913793103448276,
+        "recall": 0.9913793103448276,
+        "f1": 0.9913793103448276,
+        "support": 116
+      },
+      "package_delivered": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 39
+      },
+      "package_picked_up": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 32
+      },
+      "mail_delivered": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 19
+      },
+      "vehicle_arrives": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 11
+      },
+      "vehicle_leaves": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 10
+      },
+      "animal_passes": {
+        "precision": 0.9701492537313433,
+        "recall": 0.975,
+        "f1": 0.972568578553616,
+        "support": 200
+      }
+    },
+    "start_mae_s": 0.18297465430754067,
+    "end_mae_s": 0.5740295244557673,
+    "false_alert_rate": 0.03571428571428571,
+    "empty_clips": 56,
+    "json_valid_rate": 1.0,
+    "species_accuracy": 0.9435897435897436,
+    "qa_accuracy": 0.9880952380952381,
+    "qa_accuracy_by_kind": {
+      "count": 1.0,
+      "text": 0.9130434782608695,
+      "time": 1.0,
+      "yes_no": 0.9969040247678018
+    },
+    "questions": 588
+  },
+  "by_source": {
+    "cct": {
+      "clips": 100,
+      "event_precision": 0.963855421686747,
+      "event_recall": 0.9696969696969697,
+      "event_f1": 0.9667673716012085,
+      "event_f1_ci95": [
+        0.9470588235294117,
+        0.9824561403508771
+      ],
+      "event_macro_f1": 0.9667673716012085,
+      "per_type": {
+        "animal_passes": {
+          "precision": 0.963855421686747,
+          "recall": 0.9696969696969697,
+          "f1": 0.9667673716012085,
+          "support": 165
+        }
+      },
+      "start_mae_s": 0.025,
+      "end_mae_s": 1.3375,
+      "false_alert_rate": 0.6666666666666666,
+      "empty_clips": 3,
+      "json_valid_rate": 1.0,
+      "species_accuracy": 0.93125,
+      "qa_accuracy": 0.97,
+      "qa_accuracy_by_kind": {
+        "count": 1.0,
+        "text": 0.9019607843137255,
+        "time": 1.0,
+        "yes_no": 0.9906542056074766
+      },
+      "questions": 200
+    },
+    "synthetic": {
+      "clips": 194,
+      "event_precision": 0.9973614775725593,
+      "event_recall": 0.9973614775725593,
+      "event_f1": 0.9973614775725593,
+      "event_f1_ci95": [
+        0.9913793103448276,
+        1.0
+      ],
+      "event_macro_f1": 0.9989224137931034,
+      "per_type": {
+        "person_arrives": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "support": 117
+        },
+        "person_leaves": {
+          "precision": 0.9913793103448276,
+          "recall": 0.9913793103448276,
+          "f1": 0.9913793103448276,
+          "support": 116
+        },
+        "package_delivered": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "support": 39
+        },
+        "package_picked_up": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "support": 32
+        },
+        "mail_delivered": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "support": 19
+        },
+        "vehicle_arrives": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "support": 11
+        },
+        "vehicle_leaves": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "support": 10
+        },
+        "animal_passes": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "support": 35
+        }
+      },
+      "start_mae_s": 0.24984223285041504,
+      "end_mae_s": 0.25086741840529836,
+      "false_alert_rate": 0.0,
+      "empty_clips": 53,
+      "json_valid_rate": 1.0,
+      "species_accuracy": 1.0,
+      "qa_accuracy": 0.9974226804123711,
+      "qa_accuracy_by_kind": {
+        "count": 1.0,
+        "text": 0.9444444444444444,
+        "time": 1.0,
+        "yes_no": 1.0
+      },
+      "questions": 388
+    }
+  },
+  "efficiency": {
+    "mean_completion_tokens_per_row": 150.55442176870747,
+    "mean_latency_s_per_row": 4.721185075623585,
+    "mean_zooms_per_row": 0.18480725623582767,
+    "rows_with_a_zoom": 0.18480725623582767
+  }
+}

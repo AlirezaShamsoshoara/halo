@@ -1,0 +1,79 @@
+{
+  "config": {
+    "model": "porcheye",
+    "adapter": null,
+    "chat_template": null,
+    "dataset": "/data/datasets/porcheye-find",
+    "split": "val",
+    "task": "find",
+    "seed": 0,
+    "backend": "vllm",
+    "base_url": "http://localhost:8000/v1",
+    "api_key_env": null,
+    "extra_body": null,
+    "temperature": 0.6,
+    "top_p": 0.95,
+    "max_new_tokens": 768,
+    "max_questions": 2,
+    "limit": null,
+    "per_source": null,
+    "max_frames": null,
+    "max_zooms": 2,
+    "workers": 32,
+    "batch_size": 8,
+    "wandb_run": "s3b-find-ckpt300-find-val-seed0",
+    "wandb_examples": 48
+  },
+  "overall": {
+    "rows": 298,
+    "valid_rate": 1.0,
+    "hit_rate": 0.6304347826086957,
+    "mean_iou": 0.5460812635613084,
+    "frame_accuracy": 0.9746376811594203,
+    "species_accuracy": 0.8527131782945736,
+    "absent_accuracy": 1.0,
+    "zoom_rate": 0.35570469798657717
+  },
+  "small_targets": {
+    "rows": 8,
+    "valid_rate": 1.0,
+    "hit_rate": 0.25,
+    "mean_iou": 0.3176497811332998,
+    "frame_accuracy": 0.875,
+    "species_accuracy": 0.6666666666666666,
+    "absent_accuracy": null,
+    "zoom_rate": 0.875
+  },
+  "large_targets": {
+    "rows": 268,
+    "valid_rate": 1.0,
+    "hit_rate": 0.6417910447761194,
+    "mean_iou": 0.55290011378304,
+    "frame_accuracy": 0.9776119402985075,
+    "species_accuracy": 0.8571428571428571,
+    "absent_accuracy": null,
+    "zoom_rate": 0.3694029850746269
+  },
+  "by_source": {
+    "cct": {
+      "rows": 104,
+      "valid_rate": 1.0,
+      "hit_rate": 0.8365384615384616,
+      "mean_iou": 0.6877039848320595,
+      "frame_accuracy": 0.9326923076923077,
+      "species_accuracy": 0.8173076923076923,
+      "absent_accuracy": null,
+      "zoom_rate": 0.3942307692307692
+    },
+    "synthetic": {
+      "rows": 194,
+      "valid_rate": 1.0,
+      "hit_rate": 0.5058139534883721,
+      "mean_iou": 0.4604489204673658,
+      "frame_accuracy": 1.0,
+      "species_accuracy": 1.0,
+      "absent_accuracy": 1.0,
+      "zoom_rate": 0.33505154639175255
+    }
+  }
+}
