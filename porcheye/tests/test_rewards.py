@@ -1,7 +1,9 @@
+import json
+
 import pytest
 
 from porcheye.records import prompt_rows
-from porcheye.rewards import INVALID, ZOOM_COST, log_reward, row_reward
+from porcheye.rewards import INVALID, ZOOM_COST, find_reward, log_reward, row_reward
 from porcheye.schema import Clip, Event, Frame, Question, target_json
 
 CAT = Event("animal_passes", 100, 110, actor="animal", zone="yard", species="cat")
@@ -36,3 +38,12 @@ def test_row_reward_grades_questions_and_charges_zooms():
     assert row_reward(target_json([CAT], "s", None), log_row, CLIP, zooms=1) == pytest.approx(1.0 - ZOOM_COST)
     assert row_reward(target_json([CAT], "s", "Yes, at 00:01:40."), question_row, CLIP, zooms=0) == 1.0
     assert row_reward(target_json([CAT], "s", "No."), question_row, CLIP, zooms=0) == 0.0
+
+
+def test_find_reward_is_the_box_overlap_and_charges_zooms():
+    value = json.dumps({"category": "package", "frames": {"00:01:40": [[0, 0, 100, 100]]}})
+    row = {"answer_kind": "locate", "answer_value_json": value, "question": "Show me the package."}
+    half = '{"answer": "here", "evidence": {"time": "00:01:40", "box": [0, 0, 100, 50]}}'
+    assert find_reward(half, "locate", value) == pytest.approx(0.5)
+    assert row_reward(half, row, CLIP, zooms=1) == pytest.approx(0.5 - ZOOM_COST)
+    assert find_reward("no json", "locate", value) == INVALID

@@ -21,6 +21,7 @@ OVERVIEW_SIDE = 384  # the frames the model sees; zoom crops come from the full-
 HIT_IOU = 0.5
 SMALL_AREA = 0.01  # a target under this share of the frame counts as small in the report
 NEGATIVE_SHARE = 0.15
+FIND_KINDS = ("locate", "identify", "absent")
 
 FIND_INSTRUCTION = f"""You are a home security camera assistant. The images above are small keyframes from one camera, each preceded by the time it was taken. The user asks you to find something in them.
 
