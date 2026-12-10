@@ -1,6 +1,11 @@
 import json
 import random
 
+from PIL import Image
+
+from porcheye.dataset import write_splits
+from porcheye.eval.backends import Generation
+from porcheye.eval.run import evaluate_find, parse_args
 from porcheye.find import category, demonstration, find_questions, find_rows, iou, score_find, summarize_find, targets
 from porcheye.schema import Clip, Event, Frame
 
@@ -92,3 +97,37 @@ def test_summarize_find_splits_small_and_large_targets():
     report = summarize_find(rows)
     assert report["small_targets"]["hit_rate"] == 1.0 and report["large_targets"]["hit_rate"] == 0.0
     assert report["overall"]["zoom_rate"] == 0.5
+
+
+def test_find_eval_zooms_into_the_full_resolution_copy(tmp_path):
+    for name, size in (("o.jpg", (96, 72)), ("f.jpg", (640, 480))):
+        Image.new("RGB", size, "gray").save(tmp_path / name)
+    question = find_questions(_clip(), random.Random(0), count=2)
+    frames = [
+        Frame(t, "o.jpg", f.objects, "f.jpg") for t, f in zip((100.0, 110.0, 120.0), _clip().frames, strict=True)
+    ]
+    write_splits([Clip("c1", "synthetic", "cam", "test", frames, [], question)], tmp_path / "ds")
+    for path in ("o.jpg", "f.jpg"):
+        (tmp_path / "ds" / path).write_bytes((tmp_path / path).read_bytes())
+    seen = []
+
+    class Zoomer:
+        def generate_many(self, conversations, seed):
+            out = []
+            for c in conversations:
+                if not c.turns:
+                    out.append(Generation('{"tool": "zoom", "time": "00:01:50", "box": [0, 0, 1000, 1000]}', 5, 0.1))
+                else:
+                    seen.append(c.images[-1].size)
+                    out.append(
+                        Generation(
+                            '{"answer": "here", "evidence": {"time": "00:01:50", "box": [400, 600, 470, 670]}}', 5, 0.1
+                        )
+                    )
+            return out
+
+    report = evaluate_find(
+        parse_args(["--dataset", str(tmp_path / "ds"), "--task", "find", "--backend", "gold"]), Zoomer()
+    )
+    assert seen and all(max(size) == 512 for size in seen)
+    assert report["overall"]["zoom_rate"] == 1.0 and report["overall"]["rows"] == len(question)

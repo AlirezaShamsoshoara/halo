@@ -28,6 +28,7 @@ from porcheye.eval.backends import (
     TransformersBackend,
     VLLMBackend,
 )
+from porcheye.find import find_rows, score_find, summarize_find, target_area
 from porcheye.metrics import grade_answer, score_clip, summarize_scores
 from porcheye.records import prompt_rows, zoom_turns
 from porcheye.schema import format_clock, parse_clock, parse_output
@@ -229,6 +230,66 @@ def log_to_wandb(args: argparse.Namespace, report: dict[str, Any], conversations
     run.finish()
 
 
+def evaluate_find(args: argparse.Namespace, backend: Backend) -> dict[str, Any]:
+    """The find-and-show eval: each find question through the zoom loop, scored by box overlap."""
+    clips = load_clips(args.dataset, args.split, args.limit)
+    if args.per_source:
+        clips = per_source_sample(clips, args.per_source)
+    conversations = []
+    for clip in clips:
+        frames = sorted(clip.frames, key=lambda frame: frame.time)
+        sources = [Image.open(frame.full or frame.image).convert("RGB") for frame in frames]
+        for row in find_rows(clip):
+            images = [Image.open(path).convert("RGB") for path in row["images"]]
+            messages = [dict(m) for m in row["messages"]]
+            conversations.append(Conversation(row, clip, messages, images, sources=sources))
+    run_conversations(backend, conversations, args.seed, args.max_zooms)
+    records = []
+    for conversation in conversations:
+        row = conversation.row
+        score = score_find(conversation.turns[-1].text, row["answer_kind"], row["answer_value_json"])
+        records.append(
+            score
+            | {
+                "id": row["id"],
+                "kind": row["answer_kind"],
+                "source": conversation.clip.source,
+                "area": target_area(row["answer_value_json"]),
+                "zooms": len(conversation.turns) - 1,
+                "replies": [turn.text for turn in conversation.turns],
+            }
+        )
+    report: dict[str, Any] = {
+        "config": {key: value for key, value in vars(args).items() if key not in {"out", "predictions"}},
+        **summarize_find(records),
+    }
+    if args.predictions:
+        Path(args.predictions).write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+    if args.wandb_run:
+        run = tracking.start_run("eval-find", args.wandb_run, report["config"])
+        scalars = tracking.flat_scalars({k: v for k, v in report.items() if k != "config"})
+        run.log(scalars)
+        run.summary.update(scalars)
+        examples = []
+        for conversation, record in list(zip(conversations, records, strict=True))[: args.wandb_examples]:
+            frames = len(conversation.clip.frames)
+            crops = conversation.images[frames:]
+            examples.append(
+                [
+                    record["id"],
+                    conversation.row["question"],
+                    tracking.picture(tracking.strip(conversation.images[:frames])),
+                    tracking.picture(tracking.strip(crops)) if crops else None,
+                    record["iou"],
+                    record["correct"],
+                    record["replies"][-1],
+                ]
+            )
+        tracking.table(run, "examples", ["id", "request", "frames", "zoom crops", "iou", "correct", "reply"], examples)
+        run.finish()
+    return report
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--model", help="Hub id or local path of the model")
@@ -236,6 +297,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--chat-template", help="a .jinja file that replaces the processor's template, as in training")
     parser.add_argument("--dataset", required=True, help="Hub dataset id or local dataset root")
     parser.add_argument("--split", default="test")
+    parser.add_argument("--task", choices=["log", "find"], default="log", help="the event log, or find and show")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--backend", choices=["transformers", "vllm", "gold", "empty"], default="transformers")
     parser.add_argument(
@@ -268,7 +330,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> dict[str, Any]:
     args = parse_args(argv)
-    report = evaluate(args, build_backend(args))
+    report = (evaluate_find if args.task == "find" else evaluate)(args, build_backend(args))
     text = json.dumps(report, indent=2)
     if args.out:
         Path(args.out).write_text(text + "\n", encoding="utf-8")
