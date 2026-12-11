@@ -425,10 +425,12 @@ def evaluate_in_halo_image(args: list[str], tag: str) -> dict:
 
 
 @app.function(image=vllm_image, gpu="H100", volumes=VOLUMES, secrets=SECRETS, timeout=8 * 3600)
-def evaluate_find_vllm(model: str, dataset: str, tag: str, split: str, seeds: list[int]) -> dict:
+def evaluate_find_vllm(
+    model: str, dataset: str, tag: str, split: str, seeds: list[int], chat_template: str = ""
+) -> dict:
     """Serve `model` and score it on the find-and-show set, one report per seed plus their mean."""
     runs.reload()
-    server = _serve(model, "", 32768, gpus=1)
+    server = _serve(model, chat_template, 32768, gpus=1)
     out_dir = RUNS / "evals" / tag
     out_dir.mkdir(parents=True, exist_ok=True)
     reports = {}
@@ -693,7 +695,12 @@ def publish_model(merged: str, repo: str) -> None:
 
 @app.local_entrypoint()
 def evaluate_find(
-    model: str, tag: str, dataset: str = "Crashbandicoote2/porcheye-find", split: str = "test", seeds: str = "0"
+    model: str,
+    tag: str,
+    dataset: str = "Crashbandicoote2/porcheye-find",
+    split: str = "test",
+    seeds: str = "0",
+    chat_template: str = "",
 ) -> None:
-    summary = evaluate_find_vllm.remote(model, dataset, tag, split, [int(s) for s in seeds.split(",")])
+    summary = evaluate_find_vllm.remote(model, dataset, tag, split, [int(s) for s in seeds.split(",")], chat_template)
     sys.stdout.write(json.dumps(summary, indent=1) + "\n")
