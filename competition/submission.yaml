@@ -138,7 +138,7 @@ finetune:
 partner:
   used: "Modal: every GPU job (synthetic rendering, MEVA person detection, both SFT stages and every offline GRPO run on H100, every vLLM eval including the Gemma 4 zero-shot comparison, the demo API serving the event log and find-and-show). Nebius Token Factory: Qwen3.8-27B baseline (240 clips) and a GLM-5.4 audit of all 1,027 test and validation labels. OpenRouter: Gemini 3.8 Flash as the synthetic-frame judge and as a baseline (240 clips). Lovable: the demo app and writeup."          # which partner platforms you used, and for what
   url: ""           # where to look at what you built, for example a demo
-  video: ""
+  video: "https://youtu.be/k8VpvS9v-2s"
 
 # ------------------------------------------------------------------------------------------------------------
 # 7. Which submission is judged, and the rest                                                   (every track)
