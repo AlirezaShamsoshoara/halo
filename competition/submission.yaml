@@ -137,7 +137,7 @@ finetune:
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
   used: "Modal: every GPU job (synthetic rendering, MEVA person detection, both SFT stages and every offline GRPO run on H100, every vLLM eval including the Gemma 4 zero-shot comparison, the demo API serving the event log and find-and-show). Nebius Token Factory: Qwen3.8-27B baseline (240 clips) and a GLM-5.4 audit of all 1,027 test and validation labels. OpenRouter: Gemini 3.8 Flash as the synthetic-frame judge and as a baseline (240 clips). Lovable: the demo app and writeup."          # which partner platforms you used, and for what
-  url: ""           # where to look at what you built, for example a demo
+  url: "https://porchlight-vision-vault.lovable.app"           # where to look at what you built, for example a demo
   video: "https://youtu.be/k8VpvS9v-2s"
 
 # ------------------------------------------------------------------------------------------------------------
@@ -166,7 +166,7 @@ final_review: false
 #      for example trajectories.tar.gz.
 trajectories: []
 builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
-writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
+writeup: "https://porchlight-vision-vault.lovable.app"         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
