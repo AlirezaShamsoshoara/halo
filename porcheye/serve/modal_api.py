@@ -7,7 +7,8 @@
 The reply carries the event log, the summary, the answer, every zoom the model asked for with its crop, and the
 latency and tokens. In find mode the model sees 384 px overviews, zooms into the uploaded frames, and the reply
 carries the answer and the evidence: the frame, the box and the crop of that box from the uploaded frame. `model` is "porcheye" or "base", served side by side for the comparison view. Requests need
-the `x-demo-key` header to match the `porcheye-demo` secret's DEMO_KEY. The app scales to zero when idle.
+the `x-demo-key` header to match the `porcheye-demo` secret's DEMO_KEY. Live requests are capped at PER_MINUTE
+and PER_DAY across all visitors (429 past either), and the app scales to zero after two idle minutes.
 """
 
 from __future__ import annotations
@@ -30,8 +31,12 @@ RUNS = Path("/mnt/halo")
 MODELS = {"porcheye": "Crashbandicoote2/porcheye-qwen3.5-9b", "base": "Qwen/Qwen3.5-9B"}
 PORTS = {"porcheye": 8000, "base": 8001}
 
+PER_MINUTE = 10  # live requests across all visitors; the gallery's saved results need none
+PER_DAY = 300
+
 app = modal.App("porcheye-demo")
 runs = modal.Volume.from_name("porcheye-runs", create_if_missing=True, version=2)
+usage = modal.Dict.from_name("porcheye-demo-usage", create_if_missing=True)
 image = (
     modal.Image.from_registry("public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0")
     .entrypoint([])
@@ -44,12 +49,24 @@ image = (
 )
 
 
+def _admit() -> bool:
+    """Count one live request against the shared per-minute and per-day caps; False once either is spent."""
+    now = time.gmtime()
+    keys = (time.strftime("m-%Y%m%d%H%M", now), time.strftime("d-%Y%m%d", now))
+    counts = [usage.get(key, 0) for key in keys]
+    if counts[0] >= PER_MINUTE or counts[1] >= PER_DAY:
+        return False
+    for key, count in zip(keys, counts, strict=True):
+        usage[key] = count + 1
+    return True
+
+
 @app.cls(
     image=image,
     gpu="H100",
     volumes={str(RUNS): runs},
     secrets=[modal.Secret.from_name("porcheye-demo"), modal.Secret.from_name("huggingface")],
-    scaledown_window=300,
+    scaledown_window=120,
     timeout=900,
     max_containers=1,  # one H100; requests made while it starts wait for it rather than starting more
 )
@@ -91,6 +108,8 @@ class Demo:
         def analyze(body: dict, x_demo_key: str = Header(default="")) -> dict:
             if x_demo_key != os.environ["DEMO_KEY"]:
                 raise HTTPException(status_code=401, detail="bad demo key")
+            if not _admit():
+                raise HTTPException(status_code=429, detail="the live demo is busy; try again in a minute")
             try:
                 return self.analyze(body)
             except ValueError as error:
